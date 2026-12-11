@@ -8,7 +8,7 @@
 # Go build output and binaries
 /bin/
 /dist/
-/floor-tower
+/floor-arcade
 *.exe
 *.exe~
 *.dll
