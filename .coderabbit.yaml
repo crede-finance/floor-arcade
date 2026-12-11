@@ -1,0 +1,149 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+#
+# Floor Arcade: Floor Tower, a terminal ASCII arcade game in Go that teaches how Floor loans work.
+# It is a simulation with no keys, no funds and no network transactions. Reviews are tuned for
+# teaching accuracy, terminal robustness and keeping the simulation clearly labelled. Settings
+# mirror crede-finance/floor, with the protocol-specific rules replaced by game-specific ones.
+
+language: en-US
+tone_instructions: >-
+  Review as a senior Go engineer on a terminal game that teaches a lending protocol. Be direct.
+  For each issue give the concrete failure scenario. Skip style nits that linters enforce.
+early_access: false
+
+reviews:
+  profile: assertive
+  request_changes_workflow: true
+  high_level_summary: true
+  review_status: true
+  commit_status: true
+  fail_commit_status: false
+  collapse_walkthrough: true
+  changed_files_summary: true
+  sequence_diagrams: true
+  assess_linked_issues: true
+  related_issues: true
+  related_prs: true
+  suggested_labels: false
+  auto_apply_labels: false
+  suggested_reviewers: false
+  poem: true
+  abort_on_close: true
+
+  auto_review:
+    enabled: true
+    auto_incremental_review: true
+    drafts: true
+
+  path_filters:
+    - "!go.sum"
+    - "!dist/**"
+    - "!**/*.cast"
+    - "!**/.gitkeep"
+
+  path_instructions:
+    - path: "**/*.go"
+      instructions: |
+        Terminal game code. Hard rules; flag every violation:
+        - Simulation only. No code may read, ask for or handle private keys, seed phrases or wallet
+          files, and no code may sign or send a transaction to any network.
+        - Game mechanics must match how Floor loans behave: the borrower posts collateral and picks a
+          strike, a put is bought once and held to expiry, there is no liquidation or margin call
+          during the term, and there is no way to sell the put. Flag any mechanic that contradicts
+          this, and any simplification that is not called out in the pull request description.
+        - Prices, fills and balances are simulated and must be labelled as such wherever shown.
+        - Game logic takes an injected clock and a seeded random source, never time.Now or the global
+          rand, so every run is reproducible in tests.
+        - The terminal is always restored (raw mode off, cursor shown, alternate screen left) on exit,
+          panic and interrupt signals.
+        - Rendering handles small and resized terminals without panicking or corrupting the layout.
+        - Money-like amounts use integers with fixed decimals, never floats.
+        - Errors are wrapped with %w and never silently dropped.
+        - Any network call (for example a leaderboard) needs a context timeout and must be opt-in.
+    - path: "**/*_test.go"
+      instructions: |
+        Flag weakened, skipped or deleted assertions. Prefer deterministic synchronisation over sleeps.
+        Tests that call t.Setenv must not call t.Parallel. Tests must not need a network connection.
+    - path: "**/*.md"
+      instructions: |
+        Player-facing and contributor-facing copy. The "testnet simulation, not advice" disclaimer must
+        stay prominent in the README. Flag any wording that reads as a recommendation to buy, sell,
+        borrow or lend, and any description of Floor that contradicts the rules listed for Go code.
+    - path: ".github/workflows/**"
+      instructions: |
+        Actions pinned to full commit SHAs, least-privilege permissions, no secrets reachable from fork
+        pull requests, and no pull_request_target that checks out the pull request head.
+
+  pre_merge_checks:
+    docstrings:
+      mode: "off"
+    title:
+      mode: warning
+      requirements: "Conventional Commits: type(scope): summary, imperative mood, at most 72 characters."
+    description:
+      mode: warning
+    issue_assessment:
+      mode: "off"
+    custom_checks:
+      - name: "No keys or transactions"
+        mode: error
+        instructions: |
+          Fail if the change adds a private key, mnemonic, keystore, API token, real RPC credential, or a
+          non-example .env file, or adds a code path that can sign or broadcast a transaction on any
+          chain. The game is a simulation.
+      - name: "Tests not weakened"
+        mode: error
+        instructions: |
+          Fail if the change deletes, skips, or loosens an existing test or assertion, unless the pull
+          request description explains why the old expectation was wrong.
+      - name: "No hedge sell path"
+        mode: error
+        instructions: |
+          Fail if the change lets the player sell, close or transfer the put before expiry. In Floor an
+          option is bought once and held to expiry, and the game must teach that.
+      - name: "Simulation stays labelled"
+        mode: warning
+        instructions: |
+          Warn if simulated prices, fills or balances lose their simulated labelling in the UI, or if the
+          "testnet simulation, not advice" disclaimer is removed or made less prominent.
+
+  tools:
+    github-checks:
+      enabled: true
+      timeout_ms: 900000
+    gitleaks:
+      enabled: true
+    actionlint:
+      enabled: true
+    shellcheck:
+      enabled: true
+    yamllint:
+      enabled: true
+    osvScanner:
+      enabled: true
+    # The floor repo turns this off because its CI already runs golangci-lint. This repo has no CI
+    # yet, so CodeRabbit runs it; turn it off here once a lint workflow exists.
+    golangci-lint:
+      enabled: true
+    markdownlint:
+      enabled: false
+    languagetool:
+      enabled: false
+
+chat:
+  auto_reply: true
+
+knowledge_base:
+  opt_out: false
+  web_search:
+    enabled: true
+  code_guidelines:
+    enabled: true
+    filePatterns:
+      - "CONTRIBUTING.md"
+  learnings:
+    scope: local
+  issues:
+    scope: local
+  pull_requests:
+    scope: local
