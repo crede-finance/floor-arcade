@@ -1,9 +1,9 @@
 # yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
 #
-# Floor Arcade: Floor Tower, a terminal ASCII arcade game in Go that teaches how Floor loans work.
-# It is a simulation with no keys, no funds and no network transactions. Reviews are tuned for
-# teaching accuracy, terminal robustness and keeping the simulation clearly labelled. Settings
-# mirror crede-finance/floor, with the protocol-specific rules replaced by game-specific ones.
+# Floor Arcade: a retro terminal arcade game in Go that teaches how Floor loans work.
+# It runs on synthetic price data with no keys, no funds and no network transactions. Reviews are
+# tuned for teaching accuracy and terminal robustness. Settings mirror crede-finance/floor, with
+# the protocol-specific rules replaced by game-specific ones.
 
 language: en-US
 tone_instructions: >-
@@ -45,13 +45,13 @@ reviews:
     - path: "**/*.go"
       instructions: |
         Terminal game code. Hard rules; flag every violation:
-        - Simulation only. No code may read, ask for or handle private keys, seed phrases or wallet
-          files, and no code may sign or send a transaction to any network.
+        - No keys, funds or transactions. No code may read, ask for or handle private keys, seed
+          phrases or wallet files, and no code may sign or send a transaction to any network.
         - Game mechanics must match how Floor loans behave: the borrower posts collateral and picks a
           strike, a put is bought once and held to expiry, there is no liquidation or margin call
           during the term, and there is no way to sell the put. Flag any mechanic that contradicts
           this, and any simplification that is not called out in the pull request description.
-        - Prices, fills and balances are simulated and must be labelled as such wherever shown.
+        - Price paths are synthetic. Never present them as real market history.
         - Game logic takes an injected clock and a seeded random source, never time.Now or the global
           rand, so every run is reproducible in tests.
         - The terminal is always restored (raw mode off, cursor shown, alternate screen left) on exit,
@@ -66,9 +66,10 @@ reviews:
         Tests that call t.Setenv must not call t.Parallel. Tests must not need a network connection.
     - path: "**/*.md"
       instructions: |
-        Player-facing and contributor-facing copy. The "testnet simulation, not advice" disclaimer must
-        stay prominent in the README. Flag any wording that reads as a recommendation to buy, sell,
-        borrow or lend, and any description of Floor that contradicts the rules listed for Go code.
+        Player-facing and contributor-facing copy. The game is pitched as a fun way to learn, so it
+        needs no disclaimer lines. Flag wording that reads as a recommendation to buy, sell, borrow or
+        lend, any promise of guaranteed or risk-free outcomes, and any description of Floor that
+        contradicts the rules listed for Go code.
     - path: ".github/workflows/**"
       instructions: |
         Actions pinned to full commit SHAs, least-privilege permissions, no secrets reachable from fork
@@ -90,7 +91,7 @@ reviews:
         instructions: |
           Fail if the change adds a private key, mnemonic, keystore, API token, real RPC credential, or a
           non-example .env file, or adds a code path that can sign or broadcast a transaction on any
-          chain. The game is a simulation.
+          chain. The game runs on synthetic data and never touches a chain.
       - name: "Tests not weakened"
         mode: error
         instructions: |
@@ -101,11 +102,11 @@ reviews:
         instructions: |
           Fail if the change lets the player sell, close or transfer the put before expiry. In Floor an
           option is bought once and held to expiry, and the game must teach that.
-      - name: "Simulation stays labelled"
+      - name: "Teaching stays accurate"
         mode: warning
         instructions: |
-          Warn if simulated prices, fills or balances lose their simulated labelling in the UI, or if the
-          "testnet simulation, not advice" disclaimer is removed or made less prominent.
+          Warn if the change makes the game teach something Floor loans do not do, or presents
+          synthetic prices as real market history.
 
   tools:
     github-checks:
