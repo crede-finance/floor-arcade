@@ -173,7 +173,6 @@ low -45.0%  close +6.0%  70% LTV both
 unhedged: SOLD on candle 11 (-59.2%)
 floor:    held to expiry (+18.3%)
 replay W-90-7-e593
-testnet simulation · not advice
 ```
 
 ## 🎮 CONTROLS
@@ -216,11 +215,10 @@ Want one of these first? [Open an issue](https://github.com/crede-finance/floor-
 ## 🤝 CONTRIBUTING
 
 Ideas, bug reports and pull requests are welcome. Read
-[CONTRIBUTING.md](CONTRIBUTING.md) first: the game is simulation only and
-never touches real keys or funds.
+[CONTRIBUTING.md](CONTRIBUTING.md) first.
 
 ## 📜 LICENSE
 
 [Apache License 2.0](LICENSE).
 
-<p align="center"><sub>testnet simulation · not advice · illustrative prices, no real funds</sub></p>
+<p align="center"><sub>░▒▓ THANKS FOR PLAYING ▓▒░</sub></p>
