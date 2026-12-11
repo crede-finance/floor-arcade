@@ -1,0 +1,33 @@
+# Secrets: the game never needs any, so none may be tracked
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+
+# Go build output and binaries
+/bin/
+/dist/
+/floor-tower
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+coverage.txt
+coverage.html
+go.work
+go.work.sum
+
+# Recordings and captures made while playing or demoing
+*.cast
+*.gif.tmp
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
