@@ -1,0 +1,980 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Floor Arcade · playable terminal mock</title>
+<meta name="description" content="Play four simulated Floor lending scenarios on a 64 by 32 character grid. Compare two loans, choose a quote, bid at auction and see what the vault recovers.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=VT323&display=swap" rel="stylesheet">
+<style>
+/* Layout idea: one square terminal screen is the hero; everything else is a quiet lab bench around it.
+   The page commits to the terminal world, so it is single-theme per skin (five skins, picked by the viewer). */
+:root{color-scheme:dark;--mono:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace;--disp:VT323,"JetBrains Mono",monospace}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;font:15px/1.55 var(--mono);background:var(--room);color:var(--ink);overflow-x:clip;transition:background .3s}
+button{font:inherit;cursor:pointer;color:inherit}
+button:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+header,main{max-width:1120px;margin:auto;padding:0 16px}
+header{padding-top:18px}
+header a{color:inherit}
+h1{font:400 46px/1 var(--disp);margin:0 0 4px;text-wrap:balance}
+h2{font:400 32px/1.05 var(--disp);margin:0 0 8px;text-wrap:balance}
+h3{font:700 14px/1.3 var(--mono);margin:0 0 4px;letter-spacing:.04em;text-transform:uppercase}
+p{margin:0 0 10px;max-width:68ch}
+.sub{opacity:.8;font-size:14px;margin-bottom:12px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.bar>span{font-size:13px;opacity:.7}
+.bar button{min-height:40px;padding:6px 12px;border:1px solid var(--line);background:transparent;border-radius:4px;font-size:13px}
+.bar button[aria-pressed=true]{background:var(--ink);color:var(--room);border-color:var(--ink)}
+#stage{display:grid;grid-template-columns:minmax(0,auto) minmax(0,300px);gap:20px;margin-top:14px;align-items:start;justify-content:center}
+@media(max-width:1040px){#stage{grid-template-columns:minmax(0,1fr)}}
+#bezel{padding:18px;border-radius:16px;background:var(--bz);box-shadow:var(--bz-sh,none)}
+#screen{position:relative;background:var(--bg);border-radius:8px;padding:14px;overflow:hidden}
+pre#scr{margin:0;color:var(--fg);font-family:var(--mono);line-height:1.16;white-space:pre;text-shadow:var(--glow,none);font-variant-ligatures:none}
+#fx{position:absolute;inset:0;pointer-events:none;background:var(--fx,none);mix-blend-mode:multiply}
+.shake{animation:shake .32s steps(2)}
+@keyframes shake{0%,100%{transform:none}25%{transform:translate(-4px,2px)}50%{transform:translate(4px,-2px)}75%{transform:translate(-2px,-2px)}}
+.blink{animation:blink 1s steps(2) infinite}
+@keyframes blink{50%{opacity:.2}}
+@media(prefers-reduced-motion:reduce){.shake,.blink{animation:none}}
+#keys{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;min-height:44px}
+#keys button{min-height:44px;min-width:44px;padding:6px 12px;border:1px solid var(--line);background:transparent;border-radius:4px;font-size:14px}
+#keys button b{color:var(--accent)}
+#side h2{font-size:26px}
+#side ol{margin:0 0 14px;padding-left:20px;font-size:13.5px}
+#side li{margin-bottom:6px}
+#card{background:var(--bg);color:var(--fg);border-radius:6px;padding:12px;font:12.5px/1.35 var(--mono);overflow-x:auto;margin:0 0 8px;min-height:9em;white-space:pre}
+/* cell styles: these are the only 16 style ids a TUI needs */
+.dim{color:var(--dim)}.hd{color:var(--hd);font-weight:700}.tt{background:var(--ttb);color:var(--ttf);font-weight:700}
+.inv{background:var(--fg);color:var(--bg);text-shadow:none}.up{color:var(--up)}.dn{color:var(--dn)}
+.liq{color:var(--liq)}.lava{color:var(--lava)}.net{color:var(--net)}.neton{color:var(--neton);font-weight:700;text-shadow:var(--onglow,none)}
+.me{color:var(--me);font-weight:700}.bad{color:var(--bad);font-weight:700}.ok{color:var(--okc);font-weight:700}
+.gh{color:var(--gh)}.logo{color:var(--logo);text-shadow:var(--onglow,none)}
+/* notes */
+#notes{margin-top:30px;padding-bottom:48px;display:grid;gap:26px}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:22px}
+.tw{overflow-x:auto;border:1px solid var(--line);border-radius:6px}
+table{border-collapse:collapse;width:100%;min-width:760px;font-size:13.5px}
+th,td{text-align:left;vertical-align:top;padding:9px 12px;border-bottom:1px solid var(--line)}
+th{font-weight:700;font-size:12px;letter-spacing:.05em;text-transform:uppercase;opacity:.75}
+tr:last-child td{border-bottom:0}
+td b{color:var(--accent)}
+ul{margin:0;padding-left:18px}li{margin-bottom:5px}
+.tag{display:inline-block;border:1px solid var(--line);border-radius:3px;padding:0 6px;font-size:12px;margin-right:4px}
+/* skins */
+.t-phosphor{--room:#020a04;--ink:#b6ffc8;--accent:#33ff66;--line:#1d5a2c;--bz:linear-gradient(#1a1d1a,#0b0d0b);--bz-sh:inset 0 0 0 2px #2a2f2a,0 20px 60px #000;--bg:#031a09;--fg:#33ff66;--dim:#1c9a3a;--hd:#a4ffbd;--ttb:#33ff66;--ttf:#031a09;--up:#6dff94;--dn:#1f9a42;--liq:#b8ffca;--lava:#1a8035;--net:#27b04b;--neton:#eaffef;--onglow:0 0 6px #33ff66,0 0 14px #33ff66;--me:#ffffff;--bad:#eaffef;--okc:#d4ffe0;--gh:#0f5a22;--logo:#5cff86;--glow:0 0 2px #33ff66,0 0 7px rgba(51,255,102,.4);--fx:repeating-linear-gradient(to bottom,rgba(0,0,0,0) 0,rgba(0,0,0,0) 2px,rgba(0,0,0,.26) 3px)}
+.t-amber{--room:#0c0700;--ink:#ffd27a;--accent:#ffb000;--line:#5a3e00;--bz:linear-gradient(#2a2420,#14110e);--bz-sh:inset 0 0 0 2px #3a332c,0 20px 60px #000;--bg:#140b00;--fg:#ffb000;--dim:#a06c00;--hd:#ffd98a;--ttb:#ffb000;--ttf:#140b00;--up:#ffc64d;--dn:#a87000;--liq:#ffe0a0;--lava:#8a5a00;--net:#c98a00;--neton:#fff6e0;--onglow:0 0 6px #ffb000,0 0 14px #ffb000;--me:#ffffff;--bad:#fff1cc;--okc:#fff1cc;--gh:#553900;--logo:#ffc233;--glow:0 0 2px #ffb000,0 0 7px rgba(255,176,0,.38);--fx:repeating-linear-gradient(to bottom,rgba(0,0,0,0) 0,rgba(0,0,0,0) 2px,rgba(0,0,0,.24) 3px)}
+.t-bbs{--room:#00003a;--ink:#e8e8ff;--accent:#ffff55;--line:#5555ff;--bz:#aaaaaa;--bz-sh:0 0 0 3px #555;--bg:#0000aa;--fg:#d0d0d0;--dim:#55c8c8;--hd:#ffff55;--ttb:#00aaaa;--ttf:#000000;--up:#55ff55;--dn:#ff7777;--liq:#ff5555;--lava:#ff5555;--net:#55ffff;--neton:#ffff55;--me:#ffffff;--bad:#ff7777;--okc:#55ff55;--gh:#5555ff;--logo:#ffff55}
+.t-cga{--room:#0b0b0b;--ink:#f4f4f4;--accent:#ff55ff;--line:#444;--bz:#1b1b1b;--bz-sh:inset 0 0 0 2px #333,0 20px 60px #000;--bg:#000000;--fg:#ffffff;--dim:#00aaaa;--hd:#55ffff;--ttb:#ff55ff;--ttf:#000000;--up:#55ffff;--dn:#ff55ff;--liq:#ff55ff;--lava:#aa00aa;--net:#55ffff;--neton:#ffffff;--onglow:0 0 8px #55ffff;--me:#ffffff;--bad:#ff55ff;--okc:#55ffff;--gh:#006a6a;--logo:#ff55ff}
+.t-paper{color-scheme:light;--room:#cfccc3;--ink:#1d1d1b;--accent:#c8102e;--line:#9c978a;--bz:#f3efe4;--bz-sh:0 10px 30px rgba(0,0,0,.25);--bg:#f3efe4;--fg:#1d1d1b;--dim:#7d7a6f;--hd:#000000;--ttb:#1d1d1b;--ttf:#f3efe4;--up:#1d1d1b;--dn:#8a867a;--liq:#c8102e;--lava:#e3a3ad;--net:#1d1d1b;--neton:#c8102e;--me:#c8102e;--bad:#c8102e;--okc:#000000;--gh:#c9c3b2;--logo:#1d1d1b}
+.t-bbs #bezel,.t-paper #bezel{border-radius:2px}.t-bbs #screen,.t-paper #screen{border-radius:0}
+</style>
+</head>
+<body class="t-phosphor">
+<header>
+<h1>Floor Arcade</h1>
+<p class="sub">Four views of Floor lending on Elysium. This browser prototype explores four games. Play <a href="https://github.com/crede-finance/floor-arcade">Wick Shift in the terminal</a> or read the <a href="https://github.com/crede-finance/floor/blob/main/LIGHTPAPER.md">Floor lightpaper</a>. Prices, fills and balances are simulated.</p>
+<div class="bar" aria-label="Theme"><span>Theme (T)</span><span id="themes" class="bar"></span></div>
+</header>
+<main>
+<section id="stage">
+<div>
+<div id="bezel"><div id="screen"><pre id="scr" aria-label="Game screen"></pre><div id="fx"></div></div></div>
+<div id="keys" aria-label="Keys for this screen"></div>
+</div>
+<aside id="side">
+<h2>How to play</h2>
+<ol>
+<li>Click the page, then use the keyboard. The buttons under the screen do the same on a phone.</li>
+<li>Pick a floor with the arrow keys and press Enter. Start on 1F for the borrower’s view or jump straight to 4F for the lightpaper example.</li>
+<li>Events unlock manual pages. Press M on the menu to read them.</li>
+<li>HOLD scores your Floor return. Finish a floor and press C for a score card.</li>
+</ol>
+<h2>Score card</h2>
+<pre id="card">Finish a floor to print one.</pre>
+<div class="bar"><button id="copy">Copy score card</button><span id="cmsg"></span></div>
+</aside>
+</section>
+
+<section id="notes">
+<div>
+<h2>Four ways to play</h2>
+<div class="tw"><table>
+<thead><tr><th>Floor</th><th>You are</th><th>Loop</th><th>What it teaches</th><th>Watch for</th></tr></thead>
+<tbody>
+<tr><td><b>1F HOLD</b><br>ride the week</td><td>Borrower</td><td>Choose a strike and watch two loans through 28 candles. Space repays $750 of margin debt from your reserve.</td><td>A wick can trigger a margin sale even if the close recovers. Floor has no price-triggered sale during the term. The put depends on the expiry price.</td><td>Flash wick at 90%. With no intervention the model sells at $157.62 on candle 11. The low is $99. The put expires unused.</td></tr>
+<tr><td><b>2F DESK</b><br>max the wire</td><td>Borrower at quote time</td><td>Spend up to three size quotes per round. Meet the cash target and maximize principal minus premium.</td><td>Repayment includes interest and must fit under the cap. A higher strike can cost more than it adds to the loan. No matching put means no funding.</td><td>In the selloff, the 85% strike wires $17.29 more than 90%. The 95% strike only covers 25 of 50 tokens.</td></tr>
+<tr><td><b>3F GAVEL</b><br>Dutch auction</td><td>Bidder</td><td>Buy the whole lot below the simulated market bid before a rival does. Three auctions, one key.</td><td>The reference locks at opening. The ask drops from 105% to 50% over six hours and stays there until someone buys.</td><td>A lower bid cuts borrower surplus first. A late put can still reach the vault after resolution.</td></tr>
+<tr><td><b>4F BOOK</b><br>the lender's seat</td><td>Fictional underwriter</td><td>Allocate $30,000 across four requests. Watch the week and inspect each recovery. Passed loans are shown as what-ifs.</td><td>A matched hedge is required before funding. Full settlement still leaves the vault exposed to a thin auction.</td><td>Loan 1 follows the Floor lightpaper. A full $3,000 put plus a $4,800 sale returns $7,800. The vault loses $700 of principal and misses $16.30 of interest.</td></tr>
+</tbody></table></div>
+</div>
+
+<div class="cols">
+<div>
+<h3>What the simulation assumes</h3>
+<ul>
+<li>HOLD starts both loans at 70% LTV. The margin model compounds interest every six hours and sells at the 80% LTV line on the first touch, charging 7.5% of debt.</li>
+<li>HOLD assumes the borrower repays Floor from separate funds and the put settles in full. Returns use $2,700 of starting equity and deduct the premium or outside margin repayments once.</li>
+<li>In these examples, repayment is allowed through expiry +6h. After grace an auction can use the settlement price if the put has settled. If still pending, the auction must wait until after +24h and uses the strike if still unsettled at opening.</li>
+<li>The treasury must deliver the entire payoff for settlement. A sale allows resolution. Principal comes first, then interest, then borrower surplus. A later put follows the same priority.</li>
+</ul>
+</div>
+<div>
+<h3>Ideas for later</h3>
+<ul>
+<li><b>Daily floor.</b> One seed a day for everyone. The score card carries the day number, so posts are comparable.</li>
+<li><b>Duel.</b> Two strikes on the same replay code. Quote-post a card to challenge it.</li>
+<li><b>Maker.</b> You are the options desk and quote puts at size. The mirror of 2F, and it shows why size costs more.</li>
+<li><b>Keeper.</b> Track grace and settlement from expiry. Open eligible auctions, watch for buyers and resolve sold lots. Route late payments.</li>
+<li><b>Bad tape.</b> A boss week that chains all four floors on one crash seed.</li>
+</ul>
+</div>
+<div>
+<h3>What changed in the visuals</h3>
+<ul>
+<li>A square 64 x 32 grid. It fills a 1:1 video on X and stays readable on a phone, where 110 columns do not.</li>
+<li>Half-block candles double the chart resolution. Lava moves under the liquidation line. The marker follows spot below the strike. The strike line turns solid at expiry.</li>
+<li>A block-letter logo, five-row price digits and an elevator menu, all plain characters.</li>
+<li>Press T to cycle through Phosphor, Amber, ANSI BBS, CGA Neon and Teletype.</li>
+</ul>
+</div>
+<div>
+<h3>Notes for the build</h3>
+<ul>
+<li>HOLD runs seven-day paths. DESK uses illustrative option prices and scripted offers. The 10% APR and 5% buffer are example settings.</li>
+<li>GAVEL uses simulated rivals and a six-hour auction. BOOK uses scripted bids. The first request uses a 55-minute auction to match Floor’s lightpaper test. Both games show sale and resolution together. Without a sale the principal stays outstanding, even if the put has settled.</li>
+<li>BOOK lets you pick loans to make the tradeoffs visible. Floor itself reserves at request and disburses the premium and net advance at funding.</li>
+<li>The grid uses ASCII, box drawing and block elements. A compact 80 × 24 layout still needs a design.</li>
+</ul>
+</div>
+</div>
+</section>
+</main>
+<script>
+// Hold the Floor prototype engine: illustrative math only.
+const ENG = (() => {
+  const Q = 50, S0 = 180, APR = 0.10, BUF = 0.05, LT = 0.8, PEN = 0.075, LTV = 0.70, TOP = 750;
+  function rng(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+  function ncdf(x) { const t = 1 / (1 + .2316419 * Math.abs(x)), y = .3989423 * Math.exp(-x * x / 2) * t * (.3193815 + t * (-.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274)))); return x > 0 ? 1 - y : y; }
+  // Black-Scholes put, zero rates, as bps of spot. k = strike / spot.
+  function putBps(k, days, vol) { const T = days / 365, s = vol * Math.sqrt(T), d1 = (Math.log(1 / k) + s * s / 2) / s, d2 = d1 - s; return Math.max(0, (k * ncdf(-d2) - ncdf(-d1)) * 1e4); }
+  const PATHS = {
+    wick: { n: 'Flash wick', a: [[0, 1], [.36, 1.03], [.38, .86], [.6, .97], [1, 1.06]], w: [.38, .55] },
+    crash: { n: 'Crash and V', a: [[0, 1], [.2, .97], [.45, .63], [.55, .68], [.8, .86], [1, .94]], w: [.45, .57] },
+    grind: { n: 'Slow grind', a: [[0, 1], [.12, .99], [1, .68]] },
+    calm: { n: 'Calm week', a: [[0, 1], [.5, 1.03], [1, 1.05]] }
+  };
+  function lerp(a, f) { for (let j = 1; j < a.length; j++) if (f <= a[j][0]) { const [x0, y0] = a[j - 1], [x1, y1] = a[j]; return y0 + (y1 - y0) * (f - x0) / (x1 - x0); } return a[a.length - 1][1]; }
+  // 4 candles a day (6h). Seed only adds noise; anchors fix the shape.
+  function gen(key, days, seed, s0 = S0) {
+    const N = days * 4, sc = PATHS[key], r = rng(seed + key.length * 7919), out = []; let o = s0;
+    for (let j = 0; j < N; j++) {
+      const f = (j + 1) / N; let c = s0 * lerp(sc.a, f) * (1 + (r() - .5) * (key === 'calm' ? .012 : .03));
+      if (j === N - 1) c = s0 * sc.a[sc.a.length - 1][1];
+      let h = Math.max(o, c) * (1 + r() * .015), l = Math.min(o, c) * (1 - r() * .015);
+      if (sc.w && j === Math.round(sc.w[0] * N) - 1) l = s0 * sc.w[1];
+      out.push({ o, h, l, c }); o = c;
+    }
+    return out;
+  }
+  // Random path for lender weeks: drift + vol + optional jump.
+  function genRandom(days, seed, s0, vol, jump) {
+    const r = rng(seed), N = days * 4, out = []; let o = s0; const dt = 1 / (365 * 4);
+    const jAt = jump ? Math.floor(r() * (N - 6)) + 3 : -1;
+    for (let j = 0; j < N; j++) {
+      const z = (r() + r() + r() + r() - 2) * 1.73;
+      let c = o * Math.exp(vol * Math.sqrt(dt) * z * 1.6);
+      if (j === jAt) c *= jump;
+      const h = Math.max(o, c) * (1 + r() * .012), l = Math.min(o, c) * (1 - r() * .012);
+      out.push({ o, h, l, c }); o = c;
+    }
+    return out;
+  }
+  // Synthetic quotes use the mock's pricing model. Account in micro-USDC at cash boundaries.
+  const unit = 1e6, units = x => Math.round(x * unit), cash = x => units(x) / unit;
+  const ask = x => Math.ceil(x * unit) / unit;
+  const yearFactor = 365 / APR;
+  // All examples use 10% APR. The margin model compounds every six hours.
+  function interest(P, days) { return Math.ceil(units(P) * days / yearFactor) / unit; }
+  function accrue(debt) { return cash(debt + interest(debt, .25)); }
+  function cap(q, K) { return Math.floor(q * units(K) * (100 - BUF * 100) / 100) / unit; }
+  function maxPrincipal(q, K, days) { return Math.floor(units(cap(q, K)) * yearFactor / (yearFactor + days)) / unit; }
+  function putDue(q, K, price) { return q * Math.max(0, units(K) - units(price)) / unit; }
+
+  // HOLD assumes funding at setup, repayment from separate funds and full settlement at expiry.
+  function round(opts) {
+    const { path, kPct, days, seed, vol = .6 } = opts;
+    const C = gen(path, days, seed), K = S0 * kPct / 100, P = LTV * Q * S0, I = interest(P, days);
+    const bps = putBps(kPct / 100, days, vol), prem = ask(Q * S0 * bps / 1e4);
+    const repay = cash(P + I), wire = cash(P - prem), ok = repay <= cap(Q, K) && prem < P;
+    return { C, K, P, I, bps, prem, repay, wire, ok, E0: Q * S0 - P };
+  }
+  function floorResult(R) {
+    const close = R.C.at(-1).c, payoff = putDue(Q, R.K, close);
+    return { payoff, net: cash(Q * close + payoff - R.repay - R.prem) };
+  }
+  // Returns compare both positions with starting equity. Subtract outside cash contributed once.
+  function eqUnhedged(R, i, u) {
+    const value = u.liq ? Math.max(0, Q * u.liq.p - u.debt * (1 + PEN)) : Q * R.C[i].c - u.debt;
+    return cash(value - u.spent);
+  }
+
+  // Quote desk: walk a book of put offers to fill q tokens.
+  // book: array of [qty, multiplier of screen]. Returns {avgMult, filled, fundable}
+  function walk(book, q) {
+    let left = q, cost = 0;
+    for (const [n, m] of book) { const take = Math.min(left, n); cost += take * m; left -= take; if (!left) break; }
+    return { filled: q - left, avgMult: left ? null : cost / q, fundable: !left };
+  }
+  function quote(desk, kPct) {
+    const K = S0 * kPct / 100, vol = desk.vol * (1 + desk.skew * (1 - kPct / 100));
+    const screen = putBps(kPct / 100, desk.days, vol);
+    const w = walk(desk.books[kPct], Q);
+    const P = maxPrincipal(Q, K, desk.days), I = interest(P, desk.days);
+    const sizeBps = w.fundable ? screen * w.avgMult : null;
+    const prem = w.fundable ? ask(Q * S0 * sizeBps / 1e4) : null;
+    const screenPrem = ask(Q * S0 * screen / 1e4);
+    const fundable = w.fundable && prem < P;
+    return { kPct, K, vol, screen, sizeBps, prem, screenPrem, P, I, repay: cash(P + I), floorVal: Q * K,
+      maxRepay: cap(Q, K), wire: fundable ? cash(P - prem) : null, screenWire: cash(P - screenPrem),
+      fundable, filled: w.filled, ltv: P / (Q * S0) };
+  }
+
+  // GAVEL and BOOK use hours since expiry. Settlement is all or nothing.
+  // The reference is frozen at opening, even if the put settles before the sale.
+  const GRACE = 6, DEADLINE = 24, DURATION = 6;
+  function openAuction(L, { ST, auctionAt, settledAt, duration = DURATION }) {
+    const settled = settledAt != null && settledAt <= auctionAt;
+    if (auctionAt <= GRACE || (!settled && auctionAt <= DEADLINE)) return null;
+    return { ref: settled ? ST : L.K, settled, auctionAt, settledAt, duration, due: putDue(L.q, L.K, ST) };
+  }
+  function auctionPrice(a, elapsed) {
+    return a.ref * (105 - 55 * Math.min(elapsed / a.duration, 1)) / 100;
+  }
+  // Principal first. Forgone interest never counts as principal lost.
+  function waterfall(L, proceeds) {
+    const principal = units(L.P), owed = units(L.repay), total = units(proceeds);
+    const principalPaid = Math.min(principal, total), toVault = Math.min(total, owed);
+    return { total: total / unit, toVault: toVault / unit, principalPaid: principalPaid / unit,
+      interestPaid: (toVault - principalPaid) / unit, missedInterest: (owed - Math.max(toVault, principal)) / unit,
+      badDebt: (principal - principalPaid) / unit, surplus: (total - toVault) / unit };
+  }
+  function resolve(L, a, px, elapsed) {
+    const paid = a.settledAt != null && a.settledAt <= a.auctionAt + elapsed;
+    const payoff = paid ? a.due : 0;
+    if (px == null) return { ...a, sold: false, payoff, outstanding: L.P };
+    // Drop floating-point noise before rounding the whole lot up to a micro-USDC.
+    const sale = ask(Number((L.q * px).toFixed(9)));
+    const atSale = waterfall(L, sale + payoff);
+    // A later settlement tops up the vault to the fixed repayment, then credits the borrower.
+    const late = !paid && a.settledAt != null;
+    const final = late ? waterfall(L, sale + a.due) : atSale;
+    return { ...a, sold: true, px, elapsed, sale, payoff, paid, atSale, final, late,
+      lateToVault: cash(final.toVault - atSale.toVault), lateToBorrower: cash(final.surplus - atSale.surplus) };
+  }
+  // A scripted bid can clear at the opening ask or on the way down. There is no forced buyer at the minimum.
+  function bid(L, a, price) {
+    const minimum = auctionPrice(a, a.duration), start = auctionPrice(a, 0);
+    if (price == null || price < minimum) return resolve(L, a, null, a.duration);
+    const px = Math.min(start, price), elapsed = start === minimum ? 0 : a.duration * (start - px) / (start - minimum);
+    return resolve(L, a, px, elapsed);
+  }
+  return { Q, S0, APR, BUF, LT, PEN, LTV, TOP, rng, putBps, PATHS, gen, genRandom, interest, accrue, cap,
+    maxPrincipal, putDue, round, floorResult, eqUnhedged, walk, quote, cash, openAuction, auctionPrice, waterfall, resolve, bid };
+})();
+
+
+const DESKS = [
+  { id: 'quiet', n: 'Quiet Tuesday', mood: 'Low vol, deep book. The screen is close to your price.', vol: .45, skew: 1, days: 7, need: 7400,
+    books: { 70: [[200, 1.05]], 75: [[200, 1.05]], 80: [[200, 1.05]], 85: [[120, 1.06]], 90: [[60, 1.08]], 95: [[40, 1.1], [40, 1.25]] } },
+  { id: 'normal', n: 'Ordinary week', mood: 'Normal vol. Size costs a little more than the screen.', vol: .6, skew: 1.5, days: 7, need: 7500,
+    books: { 70: [[200, 1.05]], 75: [[200, 1.05]], 80: [[120, 1.08]], 85: [[80, 1.12]], 90: [[30, 1.1], [40, 1.3]], 95: [[20, 1.1], [20, 1.4], [20, 1.8]] } },
+  { id: 'earn', n: 'Earnings week', mood: 'Vol is up ahead of a print. Dealers widen at size.', vol: .9, skew: 2, days: 7, need: 7100,
+    books: { 70: [[120, 1.08]], 75: [[100, 1.1]], 80: [[60, 1.15]], 85: [[30, 1.15], [30, 1.4]], 90: [[20, 1.2], [20, 1.6], [20, 2.1]], 95: [[15, 1.3], [15, 2.2], [30, 3.2]] } },
+  { id: 'panic', n: 'Everyone wants protection', mood: 'A selloff. Puts are scarce, and the top strikes are thin.', vol: 1.2, skew: 2.5, days: 7, need: 6700,
+    books: { 70: [[80, 1.1]], 75: [[60, 1.15]], 80: [[30, 1.2], [30, 1.45]], 85: [[20, 1.3], [20, 1.8], [20, 2.4]], 90: [[10, 1.4], [20, 2.4], [30, 3.4]], 95: [[10, 1.6], [15, 3]] } },
+  { id: 'short', n: 'Three-day bridge', mood: 'You only need cash for 3 days. Shorter term, cheaper put.', vol: .7, skew: 1.5, days: 3, need: 7800,
+    books: { 70: [[200, 1.05]], 75: [[200, 1.05]], 80: [[150, 1.06]], 85: [[100, 1.08]], 90: [[60, 1.12]], 95: [[30, 1.15], [30, 1.5]] } }
+];
+
+
+(() => {
+const E = ENG, W = 64, H = 32, $ = id => document.getElementById(id);
+const usd = x => (x < 0 ? '-' : '') + '$' + Math.abs(Math.round(x)).toLocaleString('en-US');
+const usd2 = x => (x < 0 ? '-' : '') + '$' + Math.abs(x).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const pct = x => (x >= 0 ? '+' : '-') + Math.abs(x * 100).toFixed(1) + '%';
+const len = s => [...s].length;
+const RM = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/* ---------- frame: a W x H grid of [char, style] cells, exactly what a TUI would draw ---------- */
+let F;
+function clear() { F = Array.from({ length: H }, () => Array.from({ length: W }, () => [' ', ''])); }
+function put(r, c, s, cl = '') { if (r < 0 || r >= H) return; for (const ch of String(s)) { if (c >= 0 && c < W) F[r][c] = [ch, cl]; c++; } }
+function rput(r, s, cl) { put(r, W - len(s) - 1, s, cl); }
+function cput(r, s, cl) { put(r, Math.floor((W - len(s)) / 2), s, cl); }
+function hline(r, cl = 'dim') { put(r, 0, '─'.repeat(W), cl); }
+function box(r, c, w, hh, title, cl = 'dim') {
+  put(r, c, '┌' + '─'.repeat(w - 2) + '┐', cl);
+  for (let i = 1; i < hh - 1; i++) { put(r + i, c, '│', cl); put(r + i, c + w - 1, '│', cl); }
+  put(r + hh - 1, c, '└' + '─'.repeat(w - 2) + '┘', cl);
+  if (title) put(r, c + 2, ' ' + title + ' ', 'hd');
+}
+function wrap(t, w) { const out = []; let line = ''; for (const word of t.split(' ')) { if (len(line) + len(word) + 1 > w && line) { out.push(line); line = word; } else line = line ? line + ' ' + word : word; } if (line) out.push(line); return out; }
+function para(r, c, t, w, cl, max = 9) { wrap(t, w).slice(0, max).forEach((l, i) => put(r + i, c, l, cl)); }
+function flush() {
+  $('scr').innerHTML = F.map(row => { let s = '', cl = null, buf = ''; for (const [ch, c] of row) { if (c !== cl) { if (buf) s += cl ? `<span class="${cl}">${buf}</span>` : buf; buf = ''; cl = c; } buf += ch === '<' ? '&lt;' : ch === '&' ? '&amp;' : ch; } if (buf) s += cl ? `<span class="${cl}">${buf}</span>` : buf; return s; }).join('\n');
+}
+function chrome(title, right) {
+  put(0, 0, ' '.repeat(W), 'tt'); put(0, 1, title, 'tt'); if (right) rput(0, right, 'tt');
+  cput(H - 1, 'simulated prices, fills and balances', 'hd');
+}
+function hints(s) { put(H - 2, 1, s, 'dim'); }
+
+/* ---------- state, themes, manual pages ---------- */
+const THEMES = [['phosphor', 'PHOSPHOR'], ['amber', 'AMBER'], ['bbs', 'ANSI BBS'], ['cga', 'CGA NEON'], ['paper', 'TELETYPE']];
+const MAN = [
+  ['term', 'THE TERM', 'hold', 'A price drop cannot force a sale during the term. The amount due is fixed at funding. Repay from separate funds to reclaim the tokens. A borrower who repays can also claim the put payoff once the hedge settles.'],
+  ['wick', 'SOLD ON A WICK', 'hold', 'In this margin model the first low touching or crossing the 80% LTV line triggers a full sale at that line. The penalty is 7.5% of debt. Interest raises the line every six hours. Paying down debt from your reserve lowers it.'],
+  ['strike', 'STRIKE IS THE FLOOR HEIGHT', 'hold', 'At expiry, each put pays the positive difference between strike and settlement price, or zero. During the term the stock can trade below the strike. A buyer can still pay less than the settlement price.'],
+  ['premium', 'THE PREMIUM IS THE PRICE', 'hold', 'The premium comes out of your advance when the loan funds. The put can expire worthless. You still got the full term, even if a wick took out the margin loan.'],
+  ['ltv', 'STRIKE AND LOAN SIZE', 'desk', 'Here principal plus interest can be at most 95% of tokens x strike. A higher strike supports a larger loan. The price and availability of a matching put also matter.'],
+  ['buffer', 'THE BUFFER', 'desk', 'In this market, 5% of the floor value separates it from the repayment cap. Headroom is the gap between the cap and the actual repayment. A deep auction discount can eat through both.'],
+  ['size', 'SCREEN PRICE VS YOUR PRICE', 'desk', 'The screen shows a small trade. Covering the whole position can take offers at higher prices. Premiums in basis points are a fraction of the starting collateral value.'],
+  ['wire', 'HIGHER LTV, SMALLER WIRE', 'desk', 'Wire = principal minus premium. When the next strike up adds more in premium than in principal, you borrow more and receive less.'],
+  ['nofill', 'NO PUT, NO LOAN', 'desk', 'Funding requires a matching put for the full size and term within the premium limit. A small screen quote alone cannot fund a loan.'],
+  ['auction', 'THE DUTCH AUCTION', 'gavel', 'Repayment stays open through expiry +6h here. An unpaid loan needs a settled hedge or the +24h deadline to pass before auction. The ask falls from 105% to 50% over 6h and stays there. Only a buyer can unlock recovery.'],
+  ['settle', 'HEDGE SETTLEMENT', 'gavel', 'The treasury must pay the full put amount to settle. At auction start, use the settlement price if settled. If still pending after +24h, use the strike. This reference stays fixed. After resolution a late put pays the vault up to the amount due, then the borrower.'],
+  ['lender', 'WHERE THE LENDER GETS PAID', 'book', 'After a sale, the vault receives principal first, then interest. The borrower gets any surplus. Missed interest is forgone income. In the first request, $3,000 from the put plus a $4,800 sale leaves $700 of principal and $16.30 of interest unpaid.']
+];
+const FLOORS = [
+  { id: 'hold', n: 'HOLD', d: 'ride the week on your floor', t: 'the term, wicks, strike height, premium as cost' },
+  { id: 'desk', n: 'DESK', d: 'max the wire at the quote desk', t: 'strike vs loan size, buffer, screen vs size price' },
+  { id: 'gavel', n: 'GAVEL', d: 'buy the lot as the price falls', t: 'default, Dutch auction, hedge settlement' },
+  { id: 'book', n: 'BOOK', d: 'run the vault: fund or pass', t: 'lender view, hedge first, recovery waterfall' }
+];
+const S = { scr: 'title', theme: 0, fr: 0, floor: 0, man: {}, best: {}, snd: false, card: '', back: 'title' };
+try {
+  const o = JSON.parse(localStorage.getItem('floor-arcade-v1') || '{}');
+  Object.assign(S.man, o.man || {});
+  if (o.rules === 2 || o.rules === 3) Object.assign(S.best, o.best || {});
+  // Older HOLD records ranked margin returns, so they cannot compete with Floor returns.
+  if (o.rules === 2) delete S.best.hold;
+  if (o.theme >= 0 && o.theme < THEMES.length) S.theme = o.theme;
+} catch (e) { }
+function save() { try { localStorage.setItem('floor-arcade-v1', JSON.stringify({ rules: 3, man: S.man, best: S.best, theme: S.theme })); } catch (e) { } }
+let toast = null;
+function learn(id) { if (S.man[id]) return; S.man[id] = 1; save(); const m = MAN.find(x => x[0] === id); toast = { t: 'NEW MAN PAGE: ' + m[1], n: 45 }; beep(880, .1, 'square', .04, 1320); }
+function best(id, v) { if (S.best[id] == null || v > S.best[id]) { S.best[id] = v; save(); } }
+const manCount = () => MAN.filter(m => S.man[m[0]]).length;
+
+let ac = null;
+function beep(f, d, ty = 'square', v = .04, f2) { if (!S.snd) return; try { ac = ac || new AudioContext(); const o = ac.createOscillator(), g = ac.createGain(); o.type = ty; o.frequency.setValueAtTime(f, ac.currentTime); if (f2) o.frequency.exponentialRampToValueAtTime(f2, ac.currentTime + d); g.gain.setValueAtTime(v, ac.currentTime); g.gain.exponentialRampToValueAtTime(.0001, ac.currentTime + d); o.connect(g).connect(ac.destination); o.start(); o.stop(ac.currentTime + d); } catch (e) { } }
+function shake() { if (RM) return; const p = $('scr'); p.classList.remove('shake'); void p.offsetWidth; p.classList.add('shake'); }
+
+/* ---------- 0F: title and floor menu ---------- */
+const GL = { F: ['█████', '█    ', '████ ', '█    ', '█    '], L: ['█    ', '█    ', '█    ', '█    ', '█████'], O: [' ███ ', '█   █', '█   █', '█   █', ' ███ '], R: ['████ ', '█   █', '████ ', '█  █ ', '█   █'] };
+function logo(r, c) {
+  for (let pass = 0; pass < 2; pass++) [...'FLOOR'].forEach((ch, n) => GL[ch].forEach((row, y) => [...row].forEach((px, x) => {
+    if (px === ' ') return; const cc = c + n * 12 + x * 2;
+    if (pass === 0) put(r + y + 1, cc + 1, '░░', 'gh'); else put(r + y, cc, '██', 'logo');
+  })));
+}
+const title = {
+  keys: () => [['↑', 'ArrowUp'], ['↓', 'ArrowDown'], ['Enter', 'Enter', 'Play'], ['T', 't', 'Theme'], ['M', 'm', 'Manual'], ['S', 's', 'Sound']],
+  draw() {
+    chrome('FLOOR ARCADE', 'v0 mock · 64x32');
+    logo(2, 3);
+    cput(9, 'H O L D   T H E   F L O O R', 'hd');
+    cput(10, 'a seven-day loan should give you seven days', 'dim');
+    const c0 = 11, w = 48;
+    put(12, c0, '┌' + '─'.repeat(w - 2) + '┐', 'dim');
+    for (let f = 3; f >= 0; f--) {
+      const r = 13 + (3 - f) * 2, fl = FLOORS[f], sel = S.floor === f, b = S.best[fl.id];
+      put(r, 2, sel ? '▐█▌' : ' │ ', sel ? 'me' : 'gh'); put(r + 1, 2, ' │ ', 'gh');
+      put(r, 7, (f + 1) + 'F', sel ? 'hd' : 'dim');
+      put(r, c0, '│', 'dim'); put(r, c0 + w - 1, '│', 'dim');
+      const txt = (' ' + fl.n.padEnd(6) + fl.d).padEnd(w - 2);
+      put(r, c0 + 1, txt, sel ? 'inv' : '');
+      if (b != null) put(r, c0 + w + 1, '*', 'ok');
+      put(r + 1, c0, f ? '├' + '─'.repeat(w - 2) + '┤' : '╘' + '═'.repeat(w - 2) + '╛', 'dim');
+    }
+    put(21, 2, ' ╧ ', 'gh');
+    const fl = FLOORS[S.floor];
+    cput(22, 'teaches: ' + fl.t, 'dim');
+    cput(23, S.best[fl.id] != null ? 'your best: ' + (fl.id === 'hold' ? pct(S.best.hold) + ' on Floor' : fl.id === 'gavel' || fl.id === 'book' ? usd(S.best[fl.id]) : S.best[fl.id] + ' pts') : 'not played yet', 'dim');
+    cput(25, `MAN PAGES ${manCount()}/${MAN.length} unlocked · play to learn more`, 'hd');
+    if (RM || S.fr % 10 < 6) cput(27, '>>  PRESS ENTER  <<', 'neton');
+    hints(`[↑↓] floor  [ENTER] play  [M] manual  [T] theme: ${THEMES[S.theme][1]}`);
+  },
+  key(k) {
+    if (k === 'ArrowUp') S.floor = Math.min(3, S.floor + 1); else if (k === 'ArrowDown') S.floor = Math.max(0, S.floor - 1);
+    else if (k === 'Enter' || k === ' ') go(FLOORS[S.floor].id);
+  }
+};
+
+/* ---------- 1F HOLD: two loans, one price path ---------- */
+const HK = [75, 80, 85, 90, 95], HP = ['mystery', 'wick', 'crash', 'grind', 'calm'];
+const h = { k: 3, p: 0, seed: 0x3f2a, st: 'setup', i: -1, R: null, u: null, key: 'wick', msg: '', res: null };
+const lp = () => h.u.debt / (E.Q * E.LT);
+function hNew(real) {
+  h.key = HP[h.p] === 'mystery' ? (real ? ['wick', 'crash', 'grind', 'calm'][Math.floor(Math.random() * 4)] : 'calm') : HP[h.p];
+  h.R = E.round({ path: h.key, kPct: HK[h.k], days: 7, seed: h.seed });
+  h.u = { debt: h.R.P, moves: [], spent: 0, liq: null }; h.i = -1; h.msg = ''; h.res = null;
+}
+function chart(r0, rows, mode) {
+  const R = h.R, C = R.C, N = C.length, lo = E.S0 * .5, hi = E.S0 * 1.12, HL = rows * 2 - 1;
+  const hl = p => Math.max(0, Math.min(HL, Math.round((hi - p) / (hi - lo) * HL)));
+  const x0 = 7, cw = 56, step = N <= 28 ? 2 : 1;
+  const lineP = mode === 'u' ? (h.u.liq ? h.u.liq.p : lp()) : R.K, lr = hl(lineP) >> 1;
+  for (let r = 0; r < rows; r++) {
+    const lab = r === 0 ? hi : r === rows - 1 ? lo : r === lr ? lineP : null;
+    put(r0 + r, 0, (lab ? usd(lab) : '').padStart(5), r === lr ? (mode === 'u' ? 'liq' : 'net') : 'dim'); put(r0 + r, 5, lab ? '┤' : '│', 'dim');
+  }
+  if (mode === 'u') {
+    put(r0 + lr, x0, '┄'.repeat(cw), 'liq');
+    for (let r = lr + 1; r < rows; r++) for (let c = 0; c < cw; c++) put(r0 + r, x0 + c, ((c + (RM ? 0 : S.fr >> 1) + r * 3) % 6) < 3 ? '~' : ' ', 'lava');
+  } else put(r0 + lr, x0, (h.st === 'end' ? '═' : '·').repeat(cw), 'net');
+  for (let j = 0; j <= h.i; j++) {
+    const k = C[j], x = x0 + j * step, dead = mode === 'u' && h.u.liq && j > h.u.liq.j;
+    const bt = hl(Math.max(k.o, k.c)), bb = hl(Math.min(k.o, k.c)), wt = hl(k.h), wb = hl(k.l);
+    for (let r = 0; r < rows; r++) {
+      const a = 2 * r, b = a + 1, ta = a >= bt && a <= bb, tb = b >= bt && b <= bb;
+      const ch = ta && tb ? '█' : ta ? '▀' : tb ? '▄' : (wt <= b && wb >= a) ? '│' : null;
+      if (ch) put(r0 + r, x, ch, dead ? 'gh' : mode === 'u' && r > lr ? 'liq' : k.c >= k.o ? 'up' : 'dn');
+    }
+  }
+  if (h.i >= 0) {
+    const k = C[h.i], x = Math.min(x0 + h.i * step + 1, x0 + cw - 1);
+    if (mode === 'u') { if (h.u.liq) put(r0 + lr, x0 + h.u.liq.j * step, 'X', 'bad blink'); else put(r0 + (hl(k.c) >> 1), x, '@', 'me'); }
+    else put(r0 + (hl(k.c) >> 1), x, '@', 'me');
+  }
+}
+const bps = x => x > 0 && x < 1 ? '<1 bp' : x.toFixed(0) + ' bps';
+const WEEK = { wick: 'W', crash: 'V', grind: 'G', calm: 'C' };
+const reserve = () => 2 * E.TOP - h.u.spent;
+const canRepay = () => !h.u.liq && reserve() >= E.TOP;
+function hStep() {
+  h.i++; const k = h.R.C[h.i];
+  h.msg = '';
+  if (!h.u.liq) h.u.debt = E.accrue(h.u.debt);
+  beep(k.c >= k.o ? 660 : 440, .04, 'square', .02);
+  if (!h.u.liq && k.l <= lp()) {
+    h.u.liq = { j: h.i, p: lp(), c: k.c };
+    shake(); beep(400, .6, 'sawtooth', .06, 60);
+  }
+  if (h.i === h.R.C.length - 1) hEnd();
+}
+function hEnd() {
+  const R = h.R, n = R.C.length - 1, ST = R.C[n].c, { net, payoff } = E.floorResult(R);
+  const marginNet = E.eqUnhedged(R, n, h.u), ru = marginNet / R.E0 - 1, rf = net / R.E0 - 1;
+  h.st = 'end'; h.res = { ru, rf, ST, net, marginNet, payoff };
+  learn('term'); if (h.u.liq) learn('wick');
+  if (payoff) learn('strike'); else learn('premium');
+  best('hold', rf);
+  const low = Math.min(...R.C.map(k => k.l));
+  const code = `${WEEK[h.key]}-${HK[h.k]}-7-${h.seed.toString(16).padStart(4, '0')}`;
+  S.card = ['FLOOR ARCADE 1F // HOLD THE FLOOR (sim)',
+    `${E.PATHS[h.key].n} · NVDAx · 7d · put ${HK[h.k]}% · ${bps(R.bps)}`,
+    `low ${pct(low / E.S0 - 1)}  close ${pct(ST / E.S0 - 1)}  70% starting LTV`,
+    `margin  ${h.u.liq ? 'sold at ' + usd2(h.u.liq.p) + ' on candle ' + (h.u.liq.j + 1) : 'held to expiry'} (${pct(ru)})`,
+    `Floor   repaid ${usd2(R.repay)} · put ${usd2(payoff)} (${pct(rf)})`,
+    `net returns on ${usd(R.E0)} · premium ${usd2(R.prem)}`,
+    `week ${code} · ${h.u.moves.length ? '$750 before candle ' + h.u.moves.join(', ') : 'no margin paydowns'}`].join('\n');
+  [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => beep(f, .12, 'square', .04), i * 110));
+}
+function hMessage() {
+  const { R, u, i } = h;
+  if (h.res) {
+    const { ST, payoff } = h.res;
+    if (u.liq && !payoff) return `Margin sold on candle ${u.liq.j + 1}. Floor held through the rebound to ${usd2(ST)}. The put expired unused.`;
+    if (payoff) return `The week closed at ${usd2(ST)}. The put paid ${usd2(R.K - ST)} x ${E.Q} tokens after settlement.${u.liq ? '' : ' Both loans lasted the week.'}`;
+    return 'Both loans lasted the week. The put expired unused. Its premium reduced the cash you received on day one.';
+  }
+  if (u.liq && i - u.liq.j < 4) {
+    const k = R.C[u.liq.j];
+    return `Low ${usd2(k.l)} · sold at ${usd2(u.liq.p)} · candle close ${usd2(k.c)}. The model also charges 7.5% of debt on sale.`;
+  }
+  if (h.msg) return h.msg;
+  if (i >= 0 && R.C[i].c < R.K) return 'Below the strike. Only the expiry price sets the put payoff. There is no cash from the put during the week.';
+  return u.liq ? 'The X marks the sale. Only the Floor borrower still has the shares to ride out the week.'
+    : 'Same candles, two loans. A low touching the dotted line sells the margin position. Floor holds through price drops.';
+}
+const hold = {
+  enter() { h.st = 'setup'; hNew(false); },
+  keys: () => h.st === 'setup' ? [['←', 'ArrowLeft'], ['→', 'ArrowRight'], ['↑', 'ArrowUp'], ['↓', 'ArrowDown'], ['Enter', 'Enter', 'Run'], ['Esc', 'Escape', 'Menu']]
+    : h.st === 'run' ? (canRepay() ? [['Space', ' ', 'Repay $750 on margin']] : [['Esc', 'Escape', 'Menu']]) : [['Enter', 'Enter', 'Again'], ['C', 'c', 'Score card'], ['Esc', 'Escape', 'Menu']],
+  tick() { if (h.st === 'run' && S.fr % 3 === 0) hStep(); },
+  draw() {
+    const { R, i, u, res } = h, mystery = HP[h.p] === 'mystery' && !res;
+    chrome('FLOOR ARCADE  1F HOLD', `NVDAx (sim) · 7d · ${mystery ? '??? path' : E.PATHS[h.key].n}`);
+    put(2, 1, ' MODEL MARGIN ', 'tt'); put(2, 16, `70% start LTV · 10% APR · sale line ${usd2(lp())}`, 'dim');
+    chart(3, 9, 'u');
+    if (u.liq) put(12, 1, ` X SOLD AT ${usd2(u.liq.p)} · candle ${u.liq.j + 1} `, 'inv');
+    else put(12, 1, `debt ${usd2(u.debt)} · held`, 'hd');
+    if (res) rput(12, `net ${usd2(res.marginNet)} ${pct(res.ru)}`, res.ru < 0 ? 'bad' : 'ok');
+    else rput(12, `cash reserve ${usd(reserve())}`, 'dim');
+    put(14, 1, ' FLOOR LOAN ', 'tt'); put(14, 14, `70% LTV · strike ${usd(R.K)} · ${bps(R.bps)} put ${usd2(R.prem)}`, 'dim');
+    chart(15, 9, 'f');
+    if (res) {
+      put(24, 1, `repaid ${usd2(R.repay)} · put ${usd2(res.payoff)}`, 'hd');
+      rput(24, `net ${usd2(res.net)} ${pct(res.rf)}`, res.rf >= 0 ? 'ok' : 'bad');
+      put(25, 1, 'Assumes separate repayment funds and full settlement.', 'dim');
+      para(26, 1, hMessage(), W - 2, 'hd', 2);
+      put(28, 1, `Basis ${usd(R.E0)} · margin paid early ${usd(u.spent)} · put cost ${usd2(R.prem)}`, 'dim');
+      hints('[ENTER] again  [C] score card  [ESC] menu');
+    } else {
+      put(24, 1, `wire ${usd2(R.wire)} · fixed due ${usd2(R.repay)}`, 'hd');
+      if (h.st === 'setup') {
+        put(26, 1, `strike  < ${HK[h.k]}% >   ${usd(R.P)} principal · ${usd2(R.I)} interest`, 'hd');
+        put(27, 1, `path    ^ ${mystery ? 'MYSTERY' : E.PATHS[h.key].n.toUpperCase()} v${mystery ? '   (revealed at expiry)' : ''}`, 'hd');
+        put(28, 1, '50 tokens at $180 each. Pick a strike and ride the week.');
+        hints('[←→] strike  [↑↓] path  [ENTER] run  [ESC] menu');
+      } else {
+        rput(24, `candle ${i + 1}/${R.C.length} · 6h each`, 'dim');
+        if (i >= 0) put(25, 1, `spot ${usd2(R.C[i].c)} · no price-triggered sale on Floor`, 'dim');
+        para(26, 1, hMessage(), W - 2, '', 3);
+        hints(canRepay() ? '[SPACE] repay $750 of margin debt  [ESC] menu' : '[ESC] menu');
+      }
+    }
+  },
+  key(k) {
+    if (h.st === 'setup') {
+      if (k === 'ArrowLeft') h.k = Math.max(0, h.k - 1); else if (k === 'ArrowRight') h.k = Math.min(HK.length - 1, h.k + 1);
+      else if (k === 'ArrowUp') h.p = (h.p + HP.length - 1) % HP.length; else if (k === 'ArrowDown') h.p = (h.p + 1) % HP.length;
+      else if (k === 'Enter' || k === ' ') { h.seed = Math.floor(Math.random() * 0x10000); hNew(true); if (h.R.ok) h.st = 'run'; return; }
+      else return; hNew(false);
+    } else if (h.st === 'run') {
+      if (k !== ' ' || !canRepay()) return;
+      h.u.moves.push(h.i + 2); h.u.debt = E.cash(h.u.debt - E.TOP); h.u.spent += E.TOP;
+      beep(880, .12, 'triangle', .05, 1320);
+      h.msg = `Repaid $750 from your reserve. The margin sale line drops to ${usd2(lp())}.`;
+    } else if (k === 'Enter' || k === ' ') hold.enter(); else if (k === 'c') showCard('hold');
+  }
+};
+
+/* ---------- 2F DESK: max the wire ---------- */
+const DK = [95, 90, 85, 80, 75, 70];
+const d = { r: 0, sel: 1, seen: {}, left: 3, st: 'pick', score: 0, res: null, hist: [] };
+const DLESSON = {
+  quiet: 'On a quiet day the extra principal at 95% easily covers the higher premium. That gives you the biggest wire.',
+  normal: 'Your size costs more than the screen, most of all at the top strike. Here it was still worth it.',
+  earn: 'At 95% your size paid more than twice the screen price. The gap between strikes nearly closed.',
+  panic: 'At 90% the extra premium exceeds the extra principal. At 95% there is no put for all 50 tokens.',
+  short: 'A shorter term makes the put cheaper. Tenor is part of the price.'
+};
+function dQuotes() { const o = {}; DK.forEach(k => o[k] = E.quote(DESKS[d.r], k)); return o; }
+function dFund() {
+  const qs = dQuotes(), q = qs[DK[d.sel]], dk = DESKS[d.r];
+  const bestK = DK.filter(k => qs[k].fundable).sort((a, b) => qs[b].wire - qs[a].wire)[0], bw = qs[bestK].wire;
+  // A perfect choice must hit the cash target and match the best wire to the displayed cent.
+  const short = q.fundable && q.wire < dk.need;
+  const gap = q.fundable ? (Math.round(bw * 100) - Math.round(q.wire * 100)) / 100 : null;
+  const pts = !q.fundable || short ? 0 : gap === 0 ? 100 : Math.min(99, Math.round(100 * q.wire / bw));
+  d.res = { pts, bestK, bw, q, gap, short }; d.score += pts; d.st = 'reveal';
+  d.hist.push(`${dk.n} · ${q.fundable ? DK[d.sel] + '% wire ' + usd2(q.wire) : 'no fill'} (${pts})`);
+  learn('ltv'); learn('buffer');
+  if (!q.fundable || DK.some(k => !qs[k].fundable)) learn('nofill');
+  if (DK.some((k, i) => i > 0 && qs[k].fundable && qs[DK[i - 1]].fundable && qs[DK[i - 1]].wire < qs[k].wire)) learn('wire');
+  beep(q.fundable ? 784 : 200, .2, 'square', .05);
+}
+const desk = {
+  enter() { Object.assign(d, { r: 0, sel: 1, seen: {}, left: 3, st: 'pick', score: 0, res: null, hist: [] }); },
+  keys: () => d.st === 'pick' ? [['↑', 'ArrowUp'], ['↓', 'ArrowDown'], ['Q', 'q', 'Size quote'], ['Enter', 'Enter', 'Fund'], ['Esc', 'Escape', 'Menu']] : d.st === 'reveal' ? [['Enter', 'Enter', 'Next'], ['Esc', 'Escape', 'Menu']] : [['Enter', 'Enter', 'Again'], ['C', 'c', 'Score card'], ['Esc', 'Escape', 'Menu']],
+  draw() {
+    chrome('FLOOR ARCADE  2F DESK', d.st === 'done' ? `final ${d.score} pts` : `round ${d.r + 1}/${DESKS.length} · ${d.score} pts`);
+    if (d.st === 'done') {
+      cput(4, 'DESK CLOSED', 'hd'); d.hist.forEach((l, i) => put(7 + i * 2, 4, l, ''));
+      cput(19, `${d.score} of ${DESKS.length * 100} points`, 'neton');
+      para(22, 4, 'The quote puts the credit and the hedge side by side, so you can see whether more protection is worth the cash it costs.', 56, 'dim');
+      hints('[ENTER] again  [C] score card  [ESC] menu'); return;
+    }
+    const dk = DESKS[d.r], qs = dQuotes(), rev = d.st === 'reveal';
+    put(2, 1, dk.n.toUpperCase(), 'hd'); rput(2, `you need ${usd(dk.need)} today`, 'neton');
+    put(3, 1, dk.mood, 'dim');
+    put(4, 1, `50 NVDAx (sim) at $180 = $9,000 collateral · ${dk.days} days · 10% APR`, 'dim');
+    const columns = (strike, floor, principal, ltv, screen, size, wire) =>
+      strike.padEnd(7) + floor.padStart(6) + principal.padStart(10) + ltv.padStart(5) + screen.padStart(9) + size.padStart(10) + wire.padStart(10);
+    put(6, 3, columns('strike', 'floor', 'max loan', 'LTV', 'screen', 'your size', 'wire'), 'dim');
+    DK.forEach((k, i) => {
+      const q = qs[k], r = 7 + i, sel = d.sel === i, known = rev || d.seen[k], cl = sel ? 'inv' : '';
+      const size = !known ? '?' : q.fundable ? bps(q.sizeBps) : 'NO SIZE';
+      const wire = !known ? '?' : q.fundable ? usd2(q.wire) : '--';
+      put(r, 1, ' '.repeat(W - 2), cl); put(r, 1, sel ? '>' : ' ', cl);
+      put(r, 3, columns(k + '%', usd(q.floorVal), usd2(q.P), Math.round(q.ltv * 100) + '%', bps(q.screen), size, wire), cl);
+      if (!sel) {
+        put(r, 40, size.padStart(10), !known ? 'dim' : q.fundable ? '' : 'bad');
+        put(r, 50, wire.padStart(10), known && q.fundable ? 'hd' : 'dim');
+      }
+      if (rev && k === d.res.bestK) put(r, 61, '*', 'ok');
+    });
+    const k = DK[d.sel], q = qs[k], known = rev || d.seen[k], prem = known ? q.prem : q.screenPrem, wire = known ? q.wire : q.screenWire;
+    box(14, 0, W, 10, `${k}% strike · ${known ? 'quote for 50 tokens' : 'estimate at screen price'}`);
+    const row = (r, a, b, c, cl = '') => { put(r, 2, a, cl); put(r, 37, b.padStart(10), cl); if (c) put(r, 49, c, 'dim'); };
+    row(15, 'floor value   50 x ' + usd2(q.K), usd2(q.floorVal), 'q x strike');
+    row(16, 'buffer 5%', '-' + usd2(q.floorVal - q.maxRepay));
+    row(17, 'max repayment', usd2(q.maxRepay));
+    row(18, `interest ${dk.days}d at 10% APR`, '-' + usd2(q.I));
+    row(19, 'max principal', usd2(q.P), Math.round(q.ltv * 100) + '% LTV', 'hd');
+    if (known && !q.fundable) {
+      row(20, 'put premium', 'NO SIZE', `only ${q.filled} of 50`, 'bad'); row(21, 'WIRE TODAY', 'no loan', '', 'bad');
+      put(22, 2, 'No matching put at this size and term. No loan can fund.', 'dim');
+    } else {
+      row(20, `put premium   ${bps(known ? q.sizeBps : q.screen)}`, '-' + usd2(prem), known ? 'YOUR SIZE' : 'screen price', known ? '' : 'dim');
+      row(21, known ? 'WIRE TODAY' : 'ESTIMATED WIRE', usd2(wire), wire >= dk.need ? 'covers need' : 'SHORT of need', wire >= dk.need ? 'ok' : 'bad');
+      put(22, 2, `If funded, repay ${usd2(q.repay)} at expiry to reclaim 50 tokens.`, 'dim');
+    }
+    if (!rev) {
+      put(25, 1, `size quotes ${'■'.repeat(d.left)}${'□'.repeat(3 - d.left)}`, 'hd'); put(25, 18, 'The screen shows a small trade. You need 50.', 'dim');
+      para(26, 1, 'Meet the cash target or score zero. Find the biggest wire at your size for 100 points.', W - 2, '', 2);
+      hints('[↑↓] strike  [Q] size quote  [ENTER] fund  [ESC] menu');
+    } else {
+      const x = d.res;
+      const result = !x.q.fundable ? 'NO LOAN' : x.short ? 'below target' : x.gap ? usd2(x.gap) + ' less' : 'best wire';
+      put(25, 1, `+${x.pts} pts · ${result}`, x.pts ? 'ok' : 'bad');
+      rput(25, `best wire ${x.bestK}% at ${usd2(x.bw)}`, 'dim');
+      para(26, 1, DLESSON[dk.id], W - 2, 'hd', 3);
+      hints('[ENTER] next round  [ESC] menu');
+    }
+  },
+  key(k) {
+    if (d.st === 'pick') {
+      if (k === 'ArrowUp') d.sel = Math.max(0, d.sel - 1); else if (k === 'ArrowDown') d.sel = Math.min(DK.length - 1, d.sel + 1);
+      else if (k === 'q' && d.left > 0 && !d.seen[DK[d.sel]]) { d.left--; d.seen[DK[d.sel]] = 1; learn('size'); beep(660, .08); }
+      else if (k === 'Enter') dFund();
+    } else if (d.st === 'reveal') {
+      if (k === 'Enter' || k === ' ') { if (d.r + 1 >= DESKS.length) { d.st = 'done'; best('desk', d.score); S.card = ['FLOOR ARCADE 2F // MAX THE WIRE (sim)', ...d.hist, `total ${d.score}/${DESKS.length * 100}`, 'wire = loan - premium at your size'].join('\n'); } else { d.r++; d.sel = 1; d.seen = {}; d.left = 3; d.st = 'pick'; } }
+    } else { if (k === 'Enter') desk.enter(); else if (k === 'c') showCard('desk'); }
+  }
+};
+
+/* ---------- 3F GAVEL: Dutch auction ---------- */
+const DIG = { 0: ['███', '█ █', '█ █', '█ █', '███'], 1: ['  █', '  █', '  █', '  █', '  █'], 2: ['███', '  █', '███', '█  ', '███'], 3: ['███', '  █', '███', '  █', '███'], 4: ['█ █', '█ █', '███', '  █', '  █'], 5: ['███', '█  ', '███', '  █', '███'], 6: ['███', '█  ', '███', '█ █', '███'], 7: ['███', '  █', '  █', '  █', '  █'], 8: ['███', '█ █', '███', '█ █', '███'], 9: ['███', '█ █', '███', '  █', '███'], '.': [' ', ' ', ' ', ' ', '█'], '$': ['▄█▄', '█▄▄', '▀▀█', '▄▄█', '▀█▀'] };
+function big(r, c, s, cl) { for (const ch of s) { const g = DIG[ch]; if (!g) { c += 2; continue; } g.forEach((row, y) => put(r + y, c, row, cl)); c += len(g[0]) + 1; } }
+const LOTS = [
+  { n: 'DEEP MARKET', ST: 150, depth: .99, wob: .002, drift: 0, rv: [.97, .955], settledAt: 1, auctionAt: 7,
+    note: 'The stock settled at $150. The put paid $600. The borrower missed the 6h grace period. Bids are deep.' },
+  { n: 'THIN MARKET, SELLOFF', ST: 112, depth: .9, wob: .01, drift: -.04, rv: [.93, .89], settledAt: 2, auctionAt: 7,
+    note: 'The $162 put paid the full $2,500 at a $112 close. Bids for 50 tokens are thin and still sliding.' },
+  { n: 'HEDGE PENDING', ST: 118, depth: .93, wob: .006, drift: -.01, rv: [.93, .9], settledAt: 36, auctionAt: 25,
+    note: 'Still unsettled 25h after expiry. This auction opens using the $162 strike. Market bids are far below it.' }
+];
+const GT = 180, GQ = 50, GK = 162, GP = E.maxPrincipal(GQ, GK, 7);
+const GLOAN = { q: GQ, K: GK, P: GP, repay: E.cash(GP + E.interest(GP, 7)) };
+const g = { n: 0, st: 'ready', t: 0, lot: null, mk: [], out: null, total: 0 };
+function gNew() {
+  const L = LOTS[g.n], r = E.rng(Math.floor(Math.random() * 1e9)); g.mk = []; let w = 0;
+  for (let t = 0; t <= GT; t++) { w = w * .9 + (r() - .5) * L.wob * 2; g.mk.push(L.ST * L.depth * (1 + L.drift * t / GT + w)); }
+  g.lot = { ...L, ...E.openAuction(GLOAN, L), rv: L.rv.map(x => x + (r() - .5) * .01) };
+  g.t = 0; g.st = 'ready'; g.out = null;
+}
+const gpx = t => E.auctionPrice(g.lot, 6 * t / GT);
+function gFinish(who) {
+  const m = g.mk[Math.min(GT, g.t)], px = who === 'nobody' ? null : gpx(g.t);
+  const x = E.resolve(GLOAN, g.lot, px, 6 * g.t / GT);
+  g.out = { ...x, who, edge: who === 'you' ? GQ * m - x.sale : 0 };
+  g.total += g.out.edge; g.st = 'result'; learn('auction'); if (!g.lot.settled) learn('settle');
+  if (who === 'you') beep(784, .2, 'square', .05, 1568); else beep(300, .3, 'sawtooth', .05, 120);
+}
+function recoveryText(x) {
+  if (x.badDebt) return `principal lost ${usd2(x.badDebt)} · missed interest ${usd2(x.missedInterest)}`;
+  if (x.missedInterest) return `principal whole · missed interest ${usd2(x.missedInterest)}`;
+  return `vault paid in full · borrower surplus ${usd2(x.surplus)}`;
+}
+const gavel = {
+  enter() { g.n = 0; g.total = 0; gNew(); },
+  keys: () => g.st === 'ready' ? [['Enter', 'Enter', 'Start the clock'], ['Esc', 'Escape', 'Menu']] : g.st === 'run' ? [['Space', ' ', 'BUY THE LOT']] : g.st === 'result' ? [['Enter', 'Enter', 'Next lot'], ['Esc', 'Escape', 'Menu']] : [['Enter', 'Enter', 'Again'], ['C', 'c', 'Score card'], ['Esc', 'Escape', 'Menu']],
+  tick() {
+    if (g.st !== 'run') return; g.t++; const px = gpx(g.t), m = g.mk[Math.min(GT, g.t)];
+    if (S.fr % 4 === 0) beep(300 + 500 * (1 - g.t / GT), .03, 'square', .015);
+    if (g.lot.rv.some(x => px <= m * x)) gFinish('rival'); else if (g.t >= GT + 20) gFinish('nobody');
+  },
+  draw() {
+    chrome('FLOOR ARCADE  3F GAVEL', g.st === 'done' ? 'round complete' : `lot ${g.n + 1}/${LOTS.length} · your edge ${usd(g.total)}`);
+    if (g.st === 'done') {
+      cput(5, 'SHIFT OVER', 'hd'); cput(8, `your total edge: ${usd(g.total)}`, 'neton');
+      para(12, 4, 'A lower bid cuts borrower surplus first. Once that is gone, the vault can miss interest and then lose principal.', 56, '');
+      para(17, 4, 'The lot starts at 105% of the reference and falls to 50% over 6 hours. It stays there until someone buys.', 56, 'dim');
+      hints('[ENTER] again  [C] score card  [ESC] menu'); return;
+    }
+    const L = g.lot, px = gpx(g.t), m = g.mk[Math.min(GT, g.t)];
+    put(2, 1, L.n, 'hd'); rput(2, `50 NVDAx (sim) · due ${usd2(GLOAN.repay)}`, 'dim');
+    para(3, 1, L.note, W - 2, 'dim', 2);
+    const r0 = 6, rows = 9, x0 = 8, cw = 50, HL = rows * 2 - 1, top = L.ref * 1.05, bot = L.ref * .5;
+    const hl = p => Math.max(0, Math.min(HL, Math.round((top - p) / (top - bot) * HL)));
+    for (let r = 0; r < rows; r++) { put(r0 + r, 0, (r === 0 ? '105%' : r === rows - 1 ? ' 50%' : '').padStart(6), 'dim'); put(r0 + r, 6, r === 0 || r === rows - 1 ? '┤' : '│', 'dim'); }
+    const mr = hl(m) >> 1; put(r0 + mr, x0, '-'.repeat(cw), 'net'); put(r0 + mr, g.t / GT > .6 ? x0 + 2 : x0 + cw - 13, ' market bid ', 'net');
+    for (let c = 0; c < cw; c++) { const t = c / (cw - 1) * GT, lv = hl(gpx(t)); put(r0 + (lv >> 1), x0 + c, t <= g.t ? (lv & 1 ? '▄' : '▀') : '·', t <= g.t ? 'liq' : 'dim'); }
+    if (g.out && g.out.who !== 'nobody') { const c = Math.min(cw - 1, Math.round(g.t / GT * (cw - 1))); put(r0 + (hl(g.out.px) >> 1), x0 + c, g.out.who === 'you' ? '@' : 'R', g.out.who === 'you' ? 'me' : 'bad'); }
+    put(r0 + rows, 6, '└' + '─'.repeat(cw + 1), 'dim'); put(r0 + rows + 1, x0, '0h      1h      2h      3h      4h      5h      6h', 'dim');
+    put(18, 1, 'LOT PRICE, USD', 'dim'); big(19, 1, (GQ * px).toFixed(0), g.st === 'run' ? 'neton' : 'hd');
+    put(18, 28, `reference ${usd2(L.ref)} ${L.settled ? '(settled price)' : '(strike)'}`, 'dim');
+    put(19, 28, `per token ${usd2(px)} · ${(px / L.ref * 100).toFixed(0)}% of ref`, '');
+    put(20, 28, `market bid for size ${usd(GQ * m)}`, 'net');
+    const edge = GQ * (m - px);
+    if (g.st === 'ready') { put(22, 28, 'rivals are watching', 'dim'); put(23, 28, 'buy below the market bid,', 'dim'); put(24, 28, 'before a rival does', 'dim'); }
+    else if (g.st === 'run') { put(22, 28, `buy now: edge ${usd(edge)}`, edge >= 0 ? 'ok' : 'bad'); put(23, 28, edge < 0 ? 'you would overpay' : 'rivals are close...', edge >= 0 && (RM || S.fr % 6 < 3) ? 'bad' : 'dim'); }
+    else {
+      const o = g.out; put(22, 28, o.who === 'you' ? `YOU BOUGHT · edge ${usd(o.edge)}` : o.who === 'rival' ? `RIVAL TOOK IT at ${usd(o.sale)}` : 'NO BIDS', o.who === 'you' ? (o.edge >= 0 ? 'ok' : 'bad') : 'bad');
+      if (!o.sold) {
+        put(25, 1, 'UNSOLD · the lot stays for sale at 50% of reference.', 'bad');
+        put(26, 1, `${usd2(o.outstanding)} principal remains outstanding.`);
+        put(27, 1, 'The vault cannot collect until the collateral sells.', 'dim');
+      } else {
+        put(25, 1, o.paid ? `sale ${usd2(o.sale)} + put ${usd2(o.payoff)} = ${usd2(o.atSale.total)}` : `sale ${usd2(o.sale)} · put still pending at resolution`);
+        put(26, 1, (o.late ? 'at sale · ' : '') + recoveryText(o.atSale), o.atSale.missedInterest ? 'bad' : 'ok');
+        if (o.late) {
+          put(27, 1, `+${o.settledAt}h put · vault ${usd2(o.lateToVault)} · borrower ${usd2(o.lateToBorrower)}`, 'neton');
+          put(28, 1, 'final · ' + recoveryText(o.final), 'hd');
+        } else put(27, 1, 'Proceeds cover principal, then interest, then surplus.', 'dim');
+      }
+    }
+    hints(g.st === 'ready' ? '[ENTER] start the clock  [ESC] menu' : g.st === 'run' ? '[SPACE] BUY THE LOT' : '[ENTER] next lot  [ESC] menu');
+  },
+  key(k) {
+    if (g.st === 'ready') { if (k === 'Enter' || k === ' ') g.st = 'run'; }
+    else if (g.st === 'run') { if (k === ' ' || k === 'Enter') gFinish('you'); }
+    else if (g.st === 'result' && (k === 'Enter' || k === ' ')) {
+      if (++g.n < LOTS.length) { gNew(); return; }
+      g.st = 'done'; best('gavel', Math.round(g.total));
+      S.card = ['FLOOR ARCADE 3F // GAVEL (sim)', 'Dutch auction · 105% to 50% of reference over 6h',
+        `my edge over ${LOTS.length} lots: ${usd(g.total)}`, 'lower bids cut surplus before lender recovery'].join('\n');
+    } else if (g.st === 'done') { if (k === 'Enter') gavel.enter(); else if (k === 'c') showCard('gavel'); }
+  }
+};
+
+/* ---------- 4F BOOK: the lender's seat ---------- */
+function mk(o) {
+  const K = o.S * o.k / 100, int = E.interest(o.P, 7);
+  return { ...o, K, int, repay: E.cash(o.P + int), floorVal: o.q * K, maxRepay: E.cap(o.q, K) };
+}
+// Loan 1 uses the lightpaper test's 55-minute curve. Bids are per token, times in hours.
+const LOANS = [
+  mk({ t: 'NVDAx', q: 100, S: 100, k: 90, P: 8500, prem: 125, desk: 'SIM-B', deskNote: 'settled on time, 10 of 10', bids: 'thin',
+    out: { st: .6, def: true, settledAt: 0, auctionAt: 6 + 1 / 3600, duration: 55 / 60, bid: 48, dip: .58 } }),
+  mk({ t: 'TSLAx', q: 50, S: 240, k: 85, P: 8000, prem: 58, desk: 'SIM-A', deskNote: 'settled on time, 10 of 10', bids: 'deep',
+    out: { st: .72, def: true, settledAt: 1, auctionAt: 7, bid: 167.616, dip: .7 } }),
+  mk({ t: 'SPYx', q: 20, S: 500, k: 95, P: 9000, prem: 31, desk: 'SIM-A', deskNote: 'settled on time, 10 of 10', bids: 'deep',
+    out: { st: 1.015, def: false, dip: .97 } }),
+  mk({ t: 'AMDx', q: 60, S: 150, k: 80, P: 6800, prem: 40, desk: 'SIM-C', deskNote: 'settled late twice in the last 10', bids: 'deep',
+    out: { st: .62, def: true, settledAt: 36, auctionAt: 25, bid: 90.21, dip: .6 } })
+];
+const START_CASH = 30000;
+const b = { get pnl() { return E.cash(this.idle + this.lent - START_CASH); } };
+function bPath(o, seed) { const r = E.rng(seed), a = []; for (let j = 0; j < 28; j++) { const f = (j + 1) / 28, base = f < .6 ? 1 + (o.dip - 1) * f / .6 : o.dip + (o.st - o.dip) * (f - .6) / .4; a.push(base * (1 + (r() - .5) * .03)); } a[27] = o.st; return a; }
+function bResolve(L) {
+  const o = L.out, ST = E.cash(L.S * o.st);
+  if (!o.def) return { ST, def: false };
+  const auction = E.openAuction(L, { ...o, ST });
+  return { ST, def: true, x: auction && E.bid(L, auction, o.bid) };
+}
+// The week, sale and late payment each move cash once. A passed loan is only a what-if.
+function bCollect(i, proceeds, retirePrincipal) {
+  if (!b.fund[i]) return;
+  b.idle = E.cash(b.idle + proceeds);
+  if (retirePrincipal) b.lent -= LOANS[i].P;
+}
+function bNext() {
+  const current = b.res[b.ri]?.x;
+  if (b.st === 'res' && current?.late) {
+    bCollect(b.ri, current.lateToVault, false);
+    b.st = 'late'; return;
+  }
+  do { b.ri++; } while (b.ri < LOANS.length && !b.res[b.ri].def);
+  if (b.ri < LOANS.length) {
+    const x = b.res[b.ri].x;
+    if (x?.sold) bCollect(b.ri, x.atSale.toVault, true);
+    b.st = 'res'; learn('buffer'); if (!x?.settled) learn('settle'); if (x) learn('auction');
+    return;
+  }
+  b.st = 'done'; learn('lender');
+  if (!b.lent) best('book', b.pnl);
+  S.card = ['FLOOR ARCADE 4F // THE BOOK (sim)', `funded ${b.fund.filter(Boolean).length} of ${LOANS.length} requests`,
+    `cash ${usd2(b.idle)} · outstanding ${usd2(b.lent)}`, `realized result ${usd2(b.pnl)} on ${usd(START_CASH)}`,
+    b.lent ? 'unsold collateral keeps principal tied up' : 'a full put payout can still leave the vault short'].join('\n');
+}
+function bWaterfall() {
+  const i = b.ri, L = LOANS[i], { x, ST } = b.res[i];
+  put(2, 1, `UNPAID · LOAN #${i + 1} ${L.t} (sim)`, 'bad'); rput(2, b.fund[i] ? 'you funded this' : 'what if you funded it?', 'dim');
+  put(4, 1, `${L.q} tokens · expiry ${usd2(ST)} · strike ${usd2(L.K)}`);
+  put(5, 1, `No repayment by +6h · principal ${usd(L.P)} + interest ${usd2(L.int)}`, 'dim');
+  if (!x || !x.sold) {
+    cput(10, x ? 'UNSOLD · the lot stays listed at 50% of reference' : 'WAITING FOR SETTLEMENT OR THE 24h DEADLINE', 'bad');
+    para(13, 4, `${usd(L.P)} of principal remains outstanding. The vault receives no cash until a buyer pays, even if the put has settled.`, 56, 'hd');
+    hints('[ENTER] next  [ESC] menu'); return;
+  }
+  const at = x.atSale, sc = 30 / Math.max(L.repay, at.total), bar = (v, ch) => ch.repeat(Math.round(v * sc));
+  box(6, 1, W - 2, 14, `recovery at sale · minute ${Math.round(x.elapsed * 60)} of ${Math.round(x.duration * 60)}`);
+  const row = (r, label, amount, detail, cl, barCl = 'dim') => {
+    put(r, 3, label, 'dim'); put(r, 18, usd2(amount).padStart(10), cl); put(r, 30, detail, barCl);
+  };
+  row(7, 'owed to vault', L.repay, bar(L.repay, '█'), 'hd');
+  row(9, '1 put payoff', x.payoff, bar(x.payoff, '█'), x.paid ? 'ok' : 'bad', 'neton');
+  put(10, 5, x.paid ? `${L.desk} paid in full · ${L.q} x ${usd2(x.due / L.q)}` : `${usd2(x.due)} pending · auction opened at +${x.auctionAt}h`, 'dim');
+  row(12, '2 lot sale', x.sale, bar(x.payoff, ' ') + bar(x.sale, '▓'), '', 'up');
+  const bid = x.px.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 3 });
+  put(13, 5, `${L.q} x $${bid} · ${x.settled ? 'settlement' : 'strike'} reference ${usd2(x.ref)}`, 'dim');
+  row(15, '= proceeds', at.total, `vault gets ${usd2(at.toVault)}`, 'hd');
+  row(16, 'principal lost', at.badDebt, `borrower gets ${usd2(at.surplus)}`, at.badDebt ? 'bad' : 'ok');
+  row(17, 'missed interest', at.missedInterest, `interest paid ${usd2(at.interestPaid)}`, at.missedInterest ? 'bad' : 'ok');
+  if (b.st === 'late') {
+    put(21, 1, `+${x.settledAt}h · FULL PUT ${usd2(x.due)} ARRIVES AFTER THE SALE`, 'neton');
+    put(23, 1, `Vault +${usd2(x.lateToVault)} · borrower +${usd2(x.lateToBorrower)}`);
+    put(25, 1, recoveryText(x.final), 'hd');
+  } else if (x.late) {
+    para(21, 1, 'The put was still pending after 24h when the auction opened. The strike set the reference. Only the sale brought in cash so far.', W - 2, 'hd', 3);
+  } else if (at.badDebt && x.paid && ST <= L.K) {
+    para(21, 1, `The put paid in full. Selling ${usd2(ST - x.px)} below settlement cost ${usd(L.q * ST - x.sale)}. The ${usd(L.floorVal)} floor was only ${usd(L.floorVal - L.P)} above principal.`, W - 2, 'hd', 3);
+  } else {
+    put(21, 1, recoveryText(at), 'hd');
+    para(23, 1, 'The vault recovers principal first, then interest. The borrower gets any surplus.', W - 2, 'dim');
+  }
+  hints(b.st === 'res' && x.late ? '[ENTER] see late payment  [ESC] menu' : '[ENTER] next  [ESC] menu');
+}
+const SPK = '▁▂▃▄▅▆▇█';
+const book = {
+  enter() {
+    Object.assign(b, { i: 0, st: 'req', idle: START_CASH, lent: 0, fund: [], t: 0, ri: -1, res: [] });
+    b.paths = LOANS.map((L, i) => bPath(L.out, 77 + i * 13));
+  },
+  keys: () => b.st === 'req' ? [['F', 'f', 'Fund'], ['P', 'p', 'Pass'], ['Esc', 'Escape', 'Menu']] : b.st === 'week' ? [] : b.st === 'done' ? [['Enter', 'Enter', 'Again'], ['C', 'c', 'Score card'], ['Esc', 'Escape', 'Menu']] : [['Enter', 'Enter', 'Next'], ['Esc', 'Escape', 'Menu']],
+  tick() {
+    if (b.st !== 'week') return;
+    if (++b.t < 28 * 3) return;
+    b.st = 'list'; b.res = LOANS.map(bResolve);
+    b.res.forEach((r, i) => { if (!r.def) bCollect(i, LOANS[i].repay, true); });
+  },
+  draw() {
+    chrome('FLOOR ARCADE  4F BOOK', `idle ${usd2(b.idle)} · lent ${usd(b.lent)}`);
+    if (b.st === 'req') {
+      const L = LOANS[b.i]; put(2, 1, `LOAN REQUEST ${b.i + 1} of ${LOANS.length}`, 'hd'); rput(2, '7 days · simulated underwriting', 'dim');
+      box(4, 1, W - 2, 14, 'request');
+      const row = (r, a, v, cl = '') => { put(r, 3, a, 'dim'); put(r, 16, v, cl); };
+      row(5, 'collateral', `${L.q} ${L.t} (sim) at ${usd2(L.S)} = ${usd(L.q * L.S)}`);
+      row(6, 'strike', `${L.k}% · ${usd2(L.K)} · floor value ${usd(L.floorVal)}`);
+      row(7, 'loan', `${usd(L.P)} · repay ${usd2(L.repay)} in 7 days`, 'hd');
+      row(8, '5% buffer', `cap ${usd2(L.maxRepay)} · headroom ${usd2(L.maxRepay - L.repay)}`, L.maxRepay - L.repay < 100 ? 'bad' : 'ok');
+      row(9, 'put quote', `${usd(L.prem)} · borrower nets ${usd(L.P - L.prem)} if funded`);
+      row(10, 'hedge desk', `${L.desk} · ${L.deskNote}`, L.desk === 'SIM-C' ? 'bad' : 'ok');
+      row(11, 'token bids', L.bids === 'deep' ? 'deep · size sells near the mark' : 'thin · size sells at a discount', L.bids === 'deep' ? 'ok' : 'bad');
+      row(12, 'interest due', `${usd2(L.int)} at 10% APR, fixed for the term`, 'hd');
+      row(14, 'during term', 'no price-triggered sale');
+      row(15, 'if unpaid', 'recovery depends on the put and a buyer');
+      para(19, 1, 'You choose for this simulation. Floor reserves cash at request. Funding needs a matched put. Only then does the vault send the premium and the net advance.', W - 2, '', 3);
+      if (L.P > b.idle) put(23, 1, `Not enough idle cash to fund this one (${usd(b.idle)} left).`, 'bad');
+      LOANS.forEach((x, i) => put(25 + (i >> 1), 1 + (i & 1) * 32, `#${i + 1} ${x.t.padEnd(6)} ${i < b.i ? (b.fund[i] ? 'FUNDED ' + usd(x.P) : 'passed') : i === b.i ? '<' : '...'}`, i === b.i ? 'hd' : 'dim'));
+      hints('[F] fund  [P] pass  [ESC] menu'); return;
+    }
+    if (b.st === 'res' || b.st === 'late') { bWaterfall(); return; }
+    const running = b.st === 'week', n = Math.floor(b.t / 3);
+    put(2, 1, running ? 'THE WEEK' : b.st === 'list' ? 'AFTER GRACE' : 'THE BOOK', 'hd');
+    rput(2, running ? `candle ${n}/28` : 'passed loans are hypothetical', 'dim');
+    LOANS.forEach((L, i) => {
+      const r = 4 + i * 4, p = b.paths[i], R = b.res[i], fz = b.fund[i];
+      put(r, 1, `#${i + 1} ${L.t.padEnd(6)}`, fz ? 'hd' : 'dim'); put(r, 11, fz ? `FUNDED ${usd(L.P)}` : 'passed', fz ? '' : 'dim'); put(r, 27, `strike ${L.k}%`, 'dim');
+      for (let j = 0; j < n; j++) { const v = Math.max(0, Math.min(7, Math.round((p[j] - .55) / .55 * 7))); put(r + 1, 4 + j * 2, SPK[v] + SPK[v], p[j] < L.k / 100 ? 'liq' : fz ? 'up' : 'gh'); }
+      if (!running) {
+        const result = !R.def ? L.int : R.x?.sold ? E.cash(R.x.final.toVault - L.P) : null;
+        const label = !R.def ? 'REPAID' : b.st === 'list' ? 'UNPAID' : !R.x ? 'PENDING' : R.x.sold ? 'SOLD' : 'UNSOLD';
+        const show = result != null && (!R.def || b.st === 'done');
+        put(r, 39, label + (show ? ' ' + (result >= 0 ? '+' : '') + usd2(result) : ''), !fz ? 'dim' : show && result >= 0 ? 'ok' : 'bad');
+        put(r + 2, 4, `closed ${pct(L.out.st - 1)} at ${usd2(R.ST)}`, 'dim');
+      }
+    });
+    if (b.st === 'done') {
+      put(21, 1, `REALIZED RESULT ${b.pnl >= 0 ? '+' : ''}${usd2(b.pnl)}`, b.pnl >= 0 ? 'ok' : 'bad');
+      para(23, 1, b.lent ? 'An unsold loan still counts at principal. Its cash is tied up and the eventual outcome is unknown.'
+        : !b.fund.some(Boolean) ? 'You passed on every loan. The vault kept its cash and earned no interest.'
+        : 'Only funded loans change your cash. The put covers the drop to settlement. Thin bids can still eat through the interest and into principal.', W - 2, 'hd', 4);
+      hints('[ENTER] again  [C] score card  [ESC] menu');
+    } else if (b.st === 'list') {
+      para(22, 1, 'Repaid loans returned principal plus interest. Follow each unpaid loan through settlement and auction.', W - 2, '', 2);
+      hints('[ENTER] inspect unpaid loans  [ESC] menu');
+    } else para(22, 1, 'A price drop cannot trigger a sale during the term. The vault waits for repayment.', W - 2, 'dim', 2);
+  },
+  key(k) {
+    if (b.st === 'req') {
+      const L = LOANS[b.i];
+      if (k === 'f' && L.P <= b.idle) { b.fund[b.i] = true; b.idle -= L.P; b.lent += L.P; beep(660, .08); }
+      else if (k === 'p') b.fund[b.i] = false; else return;
+      if (++b.i >= LOANS.length) b.st = 'week';
+    } else if (['list', 'res', 'late'].includes(b.st)) {
+      if (k === 'Enter' || k === ' ') bNext();
+    } else if (b.st === 'done') { if (k === 'Enter') book.enter(); else if (k === 'c') showCard('book'); }
+  }
+};
+
+/* ---------- manual and score card ---------- */
+const m = { sel: 0 };
+const man = {
+  keys: () => [['↑', 'ArrowUp'], ['↓', 'ArrowDown'], ['Esc', 'Escape', 'Menu']],
+  draw() {
+    chrome('FLOOR ARCADE  MANUAL', `${manCount()}/${MAN.length} pages unlocked`);
+    put(2, 1, 'man floor', 'hd'); put(2, 12, 'pages unlock as you play each floor', 'dim');
+    MAN.forEach((x, i) => { const on = S.man[x[0]], sel = m.sel === i; put(4 + i, 1, (sel ? '> ' : '  ') + String(i + 1).padStart(2) + '  ' + (on ? x[1] : '░░░░░░░░░░░░░░░░░░░░').padEnd(30) + (FLOORS.findIndex(f => f.id === x[2]) + 1) + 'F ' + x[2].toUpperCase(), sel ? 'inv' : on ? '' : 'dim'); });
+    const x = MAN[m.sel]; box(18, 1, W - 2, 9, S.man[x[0]] ? x[1] : 'LOCKED');
+    para(20, 4, S.man[x[0]] ? x[3] : `Play ${(FLOORS.findIndex(f => f.id === x[2]) + 1)}F ${x[2].toUpperCase()} to unlock this page.`, W - 8, S.man[x[0]] ? '' : 'dim', 6);
+    hints('[↑↓] page  [ESC] menu');
+  },
+  key(k) { if (k === 'ArrowUp') m.sel = Math.max(0, m.sel - 1); else if (k === 'ArrowDown') m.sel = Math.min(MAN.length - 1, m.sel + 1); }
+};
+function showCard(from) { S.back = from; S.scr = 'card'; }
+const card = {
+  keys: () => [['C', 'c', 'Copy'], ['Esc', 'Escape', 'Back']],
+  draw() {
+    chrome('FLOOR ARCADE  SCORE CARD', 'paste it anywhere'); const L = S.card.split('\n'), w = Math.max(...L.map(len)) + 4, c = Math.floor((W - w) / 2);
+    box(6, c, w, L.length + 4, 'score card'); L.forEach((l, i) => put(8 + i, c + 2, l, i === 0 ? 'hd' : i === L.length - 1 ? 'dim' : ''));
+    para(8 + L.length + 4, 4, 'Copy the text to share your simulated round. A HOLD week code identifies the path and strike. Early debt payments are listed separately.', 56, 'dim');
+    if (card.msg) cput(26, card.msg, 'ok');
+    hints('[C] copy  [ESC] back');
+  },
+  key(k) { if (k === 'c') navigator.clipboard.writeText(S.card).then(() => { card.msg = 'copied'; }, () => { card.msg = 'copy blocked · select the text under the screen'; }); }
+};
+
+/* ---------- loop and input ---------- */
+const SC = { title, hold, desk, gavel, book, man, card };
+function go(n) { S.scr = n; if (SC[n].enter) SC[n].enter(); card.msg = ''; draw(); }
+let lastKeys = '', lastCard = '';
+function draw() {
+  clear(); SC[S.scr].draw();
+  if (toast) { const t = ' ' + toast.t + ' '; put(1, W - len(t) - 1, t, 'inv'); }
+  flush();
+  if (S.card !== lastCard) { lastCard = S.card; $('card').textContent = S.card; }
+  const ks = SC[S.scr].keys(), sig = S.scr + JSON.stringify(ks);
+  if (sig !== lastKeys) { lastKeys = sig; $('keys').innerHTML = ks.map(([l, k, cap]) => `<button data-k="${k === ' ' ? 'Space' : k}">${cap ? `<b>${l}</b> ${cap}` : `<b>${l}</b>`}</button>`).join(''); }
+}
+function key(k) {
+  if (k.length === 1) k = k.toLowerCase();
+  if (k === 't') { setTheme((S.theme + 1) % THEMES.length); return; }
+  if (k === 's' && S.scr === 'title') { S.snd = !S.snd; beep(880, .08); toast = { t: 'SOUND ' + (S.snd ? 'ON' : 'OFF'), n: 15 }; draw(); return; }
+  if (k === 'm' && S.scr === 'title') { go('man'); return; }
+  if (k === 'Escape') { if (S.scr === 'card') { S.scr = S.back; draw(); } else go('title'); return; }
+  SC[S.scr].key(k); draw();
+}
+function setTheme(i) {
+  S.theme = i; save(); document.body.className = 't-' + THEMES[i][0];
+  $('themes').innerHTML = THEMES.map(([id, n], j) => `<button data-th="${j}" aria-pressed="${j === i}">${n}</button>`).join(''); draw();
+}
+function fit() { const sw = $('screen').clientWidth - 28; $('scr').style.fontSize = Math.max(5, Math.min(17, sw / (W * .602))).toFixed(2) + 'px'; }
+document.addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey || (e.repeat && !e.key.startsWith('Arrow'))) return;
+  const k = e.key; if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' ', 'Enter', 'Escape'].includes(k) || /^[a-z]$/i.test(k)) {
+    if (e.target.closest && e.target.closest('button') && (k === 'Enter' || k === ' ')) return;
+    if (k.startsWith('Arrow') || k === ' ') e.preventDefault(); key(k);
+  }
+});
+document.addEventListener('click', e => {
+  const t = e.target.closest('button'); if (!t) return;
+  if (t.dataset.k) { key(t.dataset.k === 'Space' ? ' ' : t.dataset.k); t.blur(); }
+  else if (t.dataset.th) setTheme(+t.dataset.th);
+  else if (t.id === 'copy') navigator.clipboard.writeText($('card').textContent).then(() => $('cmsg').textContent = 'Copied', () => $('cmsg').textContent = 'Copy blocked. Select the text instead.');
+});
+setInterval(() => { S.fr++; if (toast && --toast.n <= 0) toast = null; const s = SC[S.scr]; if (s.tick) s.tick(); draw(); }, 100);
+new ResizeObserver(() => { fit(); }).observe($('screen'));
+setTheme(S.theme); fit(); go('title');
+if (document.fonts) document.fonts.ready.then(() => { fit(); draw(); });
+})();
+
+</script>
+</body>
+</html>
