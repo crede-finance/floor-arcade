@@ -5,7 +5,8 @@
 *.key
 *.pem
 
-# Go build output and binaries
+# Rust build output and binaries
+/target/
 /bin/
 /dist/
 /floor-arcade
@@ -18,8 +19,6 @@
 *.out
 coverage.txt
 coverage.html
-go.work
-go.work.sum
 
 # Recordings and captures made while playing or demoing
 *.cast
