@@ -1,13 +1,13 @@
 # yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
 #
-# Floor Arcade: a retro terminal arcade game in Go that teaches how Floor loans work.
+# Floor Arcade: a retro terminal arcade game in Rust that teaches how Floor loans work.
 # It runs on synthetic price data with no keys, no funds and no network transactions. Reviews are
 # tuned for teaching accuracy and terminal robustness. Settings mirror crede-finance/floor, with
 # the protocol-specific rules replaced by game-specific ones.
 
 language: en-US
 tone_instructions: >-
-  Review as a senior Go engineer on a terminal game that teaches a lending protocol. Be direct.
+  Review as a senior Rust engineer on a terminal game that teaches a lending protocol. Be direct.
   For each issue give the concrete failure scenario. Skip style nits that linters enforce.
 early_access: false
 
@@ -36,13 +36,13 @@ reviews:
     drafts: true
 
   path_filters:
-    - "!go.sum"
+    - "!target/**"
     - "!dist/**"
     - "!**/*.cast"
     - "!**/.gitkeep"
 
   path_instructions:
-    - path: "**/*.go"
+    - path: "**/*.rs"
       instructions: |
         Terminal game code. Hard rules; flag every violation:
         - No keys, funds or transactions. No code may read, ask for or handle private keys, seed
@@ -52,24 +52,23 @@ reviews:
           during the term, and there is no way to sell the put. Flag any mechanic that contradicts
           this, and any simplification that is not called out in the pull request description.
         - Price paths are synthetic. Never present them as real market history.
-        - Game logic takes an injected clock and a seeded random source, never time.Now or the global
-          rand, so every run is reproducible in tests.
+        - The engine gets explicit seeds and decisions, without reading clocks, IO or global randomness.
         - The terminal is always restored (raw mode off, cursor shown, alternate screen left) on exit,
           panic and interrupt signals.
         - Rendering handles small and resized terminals without panicking or corrupting the layout.
         - Money-like amounts use integers with fixed decimals, never floats.
-        - Errors are wrapped with %w and never silently dropped.
+        - Handle recoverable failures with Result. Distinguish unavailable data from zero with Option.
         - Any network call (for example a leaderboard) needs a context timeout and must be opt-in.
-    - path: "**/*_test.go"
+    - path: "**/tests/*.rs"
       instructions: |
         Flag weakened, skipped or deleted assertions. Prefer deterministic synchronisation over sleeps.
-        Tests that call t.Setenv must not call t.Parallel. Tests must not need a network connection.
+        Use temporary save paths. Tests must not need a network connection or audio device.
     - path: "**/*.md"
       instructions: |
         Player-facing and contributor-facing copy. The game is pitched as a fun way to learn, so it
         needs no disclaimer lines. Flag wording that reads as a recommendation to buy, sell, borrow or
         lend, any promise of guaranteed or risk-free outcomes, and any description of Floor that
-        contradicts the rules listed for Go code.
+        contradicts the rules listed for Rust code.
     - path: ".github/workflows/**"
       instructions: |
         Actions pinned to full commit SHAs, least-privilege permissions, no secrets reachable from fork
@@ -122,10 +121,8 @@ reviews:
       enabled: true
     osvScanner:
       enabled: true
-    # The floor repo turns this off because its CI already runs golangci-lint. This repo has no CI
-    # yet, so CodeRabbit runs it; turn it off here once a lint workflow exists.
     golangci-lint:
-      enabled: true
+      enabled: false
     markdownlint:
       enabled: false
     languagetool:
