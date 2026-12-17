@@ -48,6 +48,20 @@ impl Terminal {
         Ok(guard)
     }
     pub fn stopped(&self) -> bool {
+        // A test runner can attach a PTY without making it the controlling
+        // terminal. Closing it then produces POLLHUP but no SIGHUP, and
+        // is_terminal() still returns true. Never consume a pending key.
+        #[cfg(target_os = "macos")]
+        {
+            use rustix::event::{PollFd, PollFlags, Timespec, poll};
+            let stdin = io::stdin();
+            let mut input = [PollFd::new(&stdin, PollFlags::IN)];
+            if poll(&mut input, Some(&Timespec::default())).is_ok()
+                && input[0].revents().contains(PollFlags::HUP)
+            {
+                return true;
+            }
+        }
         self.stop.load(Ordering::Relaxed)
     }
 
