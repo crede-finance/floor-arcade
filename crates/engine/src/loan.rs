@@ -58,6 +58,17 @@ impl fmt::Display for Money {
     }
 }
 
+/// Group thousands for game text after rounding to display cents.
+pub fn usd(value: Money) -> String {
+    let mut text = value.to_string();
+    let end = text.find('.').unwrap_or(text.len());
+    let first = if text.starts_with('-') { 2 } else { 1 };
+    for i in (first + 1..end).rev().skip(2).step_by(3) {
+        text.insert(i, ',');
+    }
+    text
+}
+
 pub const DAYS: u8 = 7;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,6 +88,16 @@ pub struct Loan {
     pub strike: i32,
     pub principal: Money,
     pub premium: Money,
+}
+
+/// Public terms that prevent a loan from being funded, independent of
+/// price forecasts, puzzle goals and settlement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FundingBlock {
+    MissingPuts(i32),
+    NegativePremium,
+    NoCash,
+    RepaymentCap(Money),
 }
 
 impl Loan {
@@ -118,8 +139,27 @@ impl Loan {
     pub fn due(self) -> Money {
         self.principal + self.interest(DAYS)
     }
+    pub fn funding_block(self, available: i32) -> Option<FundingBlock> {
+        if available < self.tokens {
+            Some(FundingBlock::MissingPuts(self.tokens - available))
+        } else if self.premium < Money::ZERO {
+            Some(FundingBlock::NegativePremium)
+        } else if self.cash() <= Money::ZERO {
+            Some(FundingBlock::NoCash)
+        } else if self.due() > self.ceiling() {
+            Some(FundingBlock::RepaymentCap(self.ceiling()))
+        } else {
+            None
+        }
+    }
     pub fn eligible(self) -> bool {
-        self.premium >= Money::ZERO && self.cash() > Money::ZERO && self.due() <= self.ceiling()
+        self.funding_block(self.tokens).is_none()
+    }
+    pub fn token_change(self, price: i32) -> Money {
+        Money::dollars((price - crate::OPEN_PRICE) * self.tokens)
+    }
+    pub fn unit_payout(self, price: i32) -> i32 {
+        (self.strike - price).max(0)
     }
     pub fn payout(self, price: i32) -> Money {
         Money::dollars((self.strike - price).max(0) * self.tokens)
@@ -138,6 +178,39 @@ impl Loan {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn funding_failures_use_the_actual_lot_and_unrounded_terms() {
+        let loan = Loan::quote(100, 90, Money::dollars(65), Sizing::Maximum);
+        assert_eq!(loan.funding_block(40), Some(FundingBlock::MissingPuts(60)));
+        assert_eq!(loan.funding_block(100), None);
+        for (invalid, reason) in [
+            (
+                Loan {
+                    premium: Money(-1),
+                    ..loan
+                },
+                FundingBlock::NegativePremium,
+            ),
+            (
+                Loan {
+                    premium: loan.principal,
+                    ..loan
+                },
+                FundingBlock::NoCash,
+            ),
+            (
+                Loan {
+                    principal: loan.principal + Money(1),
+                    ..loan
+                },
+                FundingBlock::RepaymentCap(loan.ceiling()),
+            ),
+        ] {
+            assert!(!invalid.eligible());
+            assert_eq!(invalid.funding_block(invalid.tokens), Some(reason));
+        }
+    }
+
     #[test]
     fn ceiling_includes_rounded_interest() {
         for k in [85, 90, 95] {
