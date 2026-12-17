@@ -1,6 +1,7 @@
 use crate::{
     Loan, Money, Sizing,
     auction::{self, Auction, Bid, Curve, Recovery, Settlement},
+    usd,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,19 +87,20 @@ impl Clearing {
                 "Minute {} / {}   {tokens} x {} = {} sale + {} put",
                 sale.seconds / 60,
                 market.curve.seconds() / 60,
-                self.unit_price(),
-                sale.price,
-                market.put
+                usd(self.unit_price()),
+                usd(sale.price),
+                usd(market.put)
             ),
             format!(
-                "Vault {} of {}   Surplus {}",
-                r.vault,
-                market.loan.due(),
-                r.surplus
+                "Lender receives {} of {}   Surplus {}",
+                usd(r.vault),
+                usd(market.loan.due()),
+                usd(r.surplus)
             ),
             format!(
-                "Principal lost {}   Missed interest {}",
-                r.principal_loss, r.missed_interest
+                "Loan loss {}   Missed interest {}",
+                usd(r.principal_loss),
+                usd(r.missed_interest)
             ),
         ]
     }
@@ -136,6 +138,23 @@ impl Report {
 }
 
 impl Desk {
+    pub const STORM_LOSS: Money = Money::dollars(700);
+    pub const HEADROOM_FORECAST: (i32, i32) = (82, 99);
+    pub fn outstanding(self) -> Money {
+        let m = self.bid_market().unwrap();
+        (if self == Self::Storm {
+            m.loan.principal
+        } else {
+            m.loan.due()
+        }) - m.put
+    }
+    pub fn repay_cost(self) -> Money {
+        let m = self.bid_market().unwrap();
+        m.loan.due() - m.put
+    }
+    pub fn credit_sale(self) -> Clearing {
+        credit(self.loan(), self.loan().tokens).clearing().unwrap()
+    }
     pub fn choices(self) -> Vec<Choice> {
         use Choice::*;
         match self {
@@ -173,6 +192,27 @@ impl Desk {
         }
     }
 
+    /// Use only public funding terms and the ask curve. A rival can still
+    /// win, and a funded loan can still miss the board's objective.
+    pub fn available_choices(self) -> Vec<usize> {
+        let market = self.bid_market();
+        self.choices()
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, choice)| {
+                let available = match choice {
+                    Choice::Limit(limit) => market.and_then(|m| m.preview_bid(limit)).is_some(),
+                    Choice::Fund { loan, available } => loan.funding_block(available).is_none(),
+                    Choice::Borrow { loan, .. } => loan.eligible(),
+                    Choice::Repay | Choice::Walk => true,
+                };
+                available.then_some(i)
+            })
+            .collect()
+    }
+
+    /// Simulate any listed example, including an unfilled bid or an unfunded
+    /// request. Playable rounds restrict selection to [Self::available_choices].
     pub fn play(self, index: usize) -> Option<Report> {
         let choice = *self.choices().get(index)?;
         let loan = self.loan();
@@ -185,11 +225,11 @@ impl Desk {
                     put: loan.payout(60),
                 },
                 notes: vec![
-                    format!("Repay {} in grace. Keep 100 tokens.", loan.due()),
+                    format!("Repay {} in grace. Keep 100 tokens.", usd(loan.due())),
                     format!(
-                        "Claim {} put. Net outlay {}.",
-                        loan.payout(60),
-                        loan.due() - loan.payout(60)
+                        "Collect {} from the put. You spend {} in total.",
+                        usd(loan.payout(60)),
+                        usd(loan.due() - loan.payout(60))
                     ),
                 ],
                 miss: Some("Safe return, but over budget.".into()),
@@ -246,14 +286,14 @@ impl Desk {
                     limit: limit.unwrap_or(0),
                 },
                 notes: vec![
-                    "Still listed at $30. Vault received $0.".into(),
+                    "Still listed at $30. Lender received $0.".into(),
                     format!(
                         "Market holds the {} put until the entire lot sells.",
-                        market.put
+                        usd(market.put)
                     ),
                     format!(
-                        "{} principal outstanding. No loss booked yet.",
-                        loan.principal
+                        "{} loan outstanding. No loss booked yet.",
+                        usd(loan.principal)
                     ),
                 ],
                 miss: Some("No buyer reached the minimum ask.".into()),
@@ -263,29 +303,60 @@ impl Desk {
         let r = market.resolve(sale);
         let mut lines = Vec::new();
         let miss = match self {
-            Self::Storm => (r.principal_loss != Money::dollars(700))
-                .then(|| "Only unrecovered principal counts toward $700.".into()),
-            Self::Surplus if r.vault < loan.due() => Some(format!(
-                "Vault still owed {} including interest.",
-                loan.due() - r.vault
-            )),
-            Self::Surplus => {
-                (r.surplus > Money::ZERO).then(|| "The borrower still has surplus.".into())
+            Self::Storm => {
+                let lost = r.principal_loss;
+                let target = Self::STORM_LOSS;
+                if lost == Money::ZERO {
+                    Some(format!(
+                        "You lost nothing. The goal is a {} loss. Choose a lower price.",
+                        usd(target)
+                    ))
+                } else if lost == target {
+                    None
+                } else {
+                    let (difference, amount, direction) = if lost > target {
+                        (lost - target, "much", "higher")
+                    } else {
+                        (target - lost, "little", "lower")
+                    };
+                    Some(format!(
+                        "You lost {}, which is {} too {amount}. Choose a {direction} price.",
+                        usd(lost),
+                        usd(difference)
+                    ))
+                }
             }
+            Self::Surplus if r.vault < loan.due() => Some(format!(
+                "You are still owed {} including interest. Choose a higher price.",
+                usd(loan.due() - r.vault)
+            )),
+            Self::Surplus => (r.surplus > Money::ZERO).then(|| {
+                format!(
+                    "The sale brought {} more than you were owed. Choose a lower price.",
+                    usd(r.surplus)
+                )
+            }),
             Self::BuyBack => {
                 let repay = loan.due() - market.put;
                 let net = sale.price - r.surplus;
                 if sale.bidder == 1 {
-                    lines.push(format!("You won. Net outlay {net} vs {repay} to repay."));
+                    lines.push(format!(
+                        "You won. You spend {} in total, versus {} to repay.",
+                        usd(net),
+                        usd(repay)
+                    ));
                     lines.push(format!(
                         "Saved {}. Another buyer could have beaten you.",
-                        repay - net
+                        usd(repay - net)
                     ));
                     (net > Money::dollars(5000))
                         .then(|| "You got the tokens but spent too much.".into())
                 } else {
                     lines.push("Your rival won. You have no tokens.".into());
-                    Some("Walking away puts the whole lot at risk.".into())
+                    Some(match limit {
+                        Some(bid) => format!("Your ${bid} bid lost to the ${competitor} rival."),
+                        None => "You walked away. The rival bought the lot.".into(),
+                    })
                 }
             }
             Self::Credit | Self::Headroom => unreachable!("only auction desks take limits"),
@@ -314,7 +385,9 @@ fn credit(loan: Loan, available: i32) -> Report {
             notes: vec![format!(
                 "Only {available} of 100 puts available. No loan funded."
             )],
-            miss: Some("A screen quote cannot cover a partial fill.".into()),
+            miss: Some(format!(
+                "Only {available} puts are available. Choose a loan with one put per token."
+            )),
             efficient: false,
         };
     }
@@ -329,7 +402,13 @@ fn credit(loan: Loan, available: i32) -> Report {
     let Recovery { vault, surplus, .. } = market.resolve(sale);
     let late_put = loan.payout(60);
     let late = auction::waterfall(loan, sale.price + late_put);
-    let miss = (vault < loan.due()).then(|| "The pending put was unavailable at sale.".into());
+    let miss = (vault < loan.due()).then(|| {
+        format!(
+            "The sale brought {}. This loan owes {}. Choose a loan the sale can repay.",
+            usd(sale.price),
+            usd(loan.due())
+        )
+    });
     Report {
         outcome: DeskOutcome::Funded {
             clearing: Clearing { market, sale },
@@ -338,16 +417,19 @@ fn credit(loan: Loan, available: i32) -> Report {
         },
         notes: vec![
             format!(
-                "Past +24h   Put unpaid. Reference ${} strike.",
+                "Past +24h   Put unpaid. Reference ${} put strike.",
                 market.reference
             ),
-            "The lot sold 6h later. If $3000 arrives at +36h ...".into(),
             format!(
-                "Extra to vault {}   Extra to borrower {}",
-                late.vault - vault,
-                late.surplus - surplus
+                "The lot sold 6h later. If {} arrives at +36h ...",
+                usd(late_put)
             ),
-            format!("Remaining principal loss {}", late.principal_loss),
+            format!(
+                "Extra to lender {}   Extra to borrower {}",
+                usd(late.vault - vault),
+                usd(late.surplus - surplus)
+            ),
+            format!("Remaining loan loss {}", usd(late.principal_loss)),
         ],
         efficient: miss.is_none(),
         miss,
@@ -376,28 +458,32 @@ fn headroom(loan: Loan) -> Report {
         },
         notes: vec![
             format!(
-                "Strike ${}    5% buffer    Cap {}",
+                "Put strike ${}    5% buffer    Cap {}",
                 loan.strike,
-                loan.ceiling()
+                usd(loan.ceiling())
             ),
             format!(
                 "Repay    {} + {} interest = {}",
-                loan.principal,
-                loan.interest(7),
-                loan.due()
+                usd(loan.principal),
+                usd(loan.interest(7)),
+                usd(loan.due())
             ),
             format!(
-                "Cash     {} - {} premium = {}",
-                loan.principal,
-                loan.premium,
-                loan.cash()
+                "Cash     {} - {} put cost = {}",
+                usd(loan.principal),
+                usd(loan.premium),
+                usd(loan.cash())
             ),
-            format!("At ${finish}   Put payout {}", loan.payout(finish)),
-            format!("Financing cost {cost}"),
+            format!("At ${finish}   Put payout {}", usd(loan.payout(finish))),
+            if cost < Money::ZERO {
+                format!("You end {} ahead.", usd(Money::ZERO - cost))
+            } else {
+                format!("You pay {}.", usd(cost))
+            },
             "The screen price could not fill all 100 puts.".into(),
         ],
         miss: (loan.cash() < target)
-            .then(|| format!("Short of today's target by {}.", target - loan.cash())),
+            .then(|| format!("Below today's target by {}.", usd(target - loan.cash()))),
         efficient: Some(cost) == best,
     }
 }

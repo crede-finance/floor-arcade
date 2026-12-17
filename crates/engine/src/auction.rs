@@ -112,6 +112,11 @@ impl Auction {
         self.ask(seconds).ratio(1, i64::from(self.loan.tokens))
     }
 
+    /// Earliest possible fill for one standing limit, ignoring competing bids.
+    pub fn preview_bid(self, limit: i32) -> Option<Sale> {
+        self.clear(&[Bid { arrival: 0, limit }])
+    }
+
     /// Each buyer waits for the first affordable second, even after another buyer arrives.
     /// Input order breaks ties between transactions in the same second.
     pub fn clear(self, bids: &[Bid]) -> Option<Sale> {

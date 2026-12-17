@@ -190,12 +190,12 @@ fn honest_costs_and_meaningful_stars() {
 fn default_decisions_separate_claims_and_unsold_lots() {
     let output = |desk: Desk, i| desk.play(i).unwrap().lines().join(" ");
     assert!(output(Desk::Storm, 0).contains("outstanding"));
-    assert!(output(Desk::Storm, 2).contains("Principal lost $700   Missed interest $16.30"));
+    assert!(output(Desk::Storm, 2).contains("Loan loss $700   Missed interest $16.30"));
     assert!(output(Desk::BuyBack, 2).contains("rival won"));
     assert!(output(Desk::BuyBack, 3).contains("Saved $716.30"));
-    assert!(output(Desk::Surplus, 2).contains("Vault $8400 of $8400   Surplus $0"));
-    assert!(output(Desk::Credit, 1).contains("Remaining principal loss $1000"));
-    assert!(output(Desk::Credit, 2).contains("Extra to borrower $3000"));
+    assert!(output(Desk::Surplus, 2).contains("Lender receives $8,400 of $8,400   Surplus $0"));
+    assert!(output(Desk::Credit, 1).contains("Remaining loan loss $1,000"));
+    assert!(output(Desk::Credit, 2).contains("Extra to borrower $3,000"));
 }
 
 #[test]
