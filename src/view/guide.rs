@@ -87,19 +87,7 @@ impl Sheet {
                     board.level.title()
                 ));
                 self.goal(board.objective);
-                for (i, hint) in board
-                    .hints
-                    .iter()
-                    .flatten()
-                    .take(app.round.hints)
-                    .enumerate()
-                {
-                    self.space();
-                    self.para(
-                        if i + 1 == app.round.hints { Win } else { Body },
-                        &format!("{}   {hint}", i + 1),
-                    );
-                }
+                self.para(Win, &app.round.hint());
                 self.space();
                 self.line(
                     Net,

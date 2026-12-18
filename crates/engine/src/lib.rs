@@ -21,13 +21,14 @@
 //! assert_eq!(round.score(), None);
 //! ```
 //!
-//! [last_bid] drives a separate buyer game, with a recorded routing exercise
+//! [last_bid] drives a separate buyer game, with a fixed routing exercise
 //! and synthetic scored shifts. [Money] carries
 //! micro-USDC through loan comparisons, the [auction] waterfall and scoring.
 //! The client can show rounded cents without changing a winning decision.
 pub mod auction;
 mod campaign;
 mod desk;
+mod hints;
 pub mod last_bid;
 mod loan;
 mod round;
@@ -43,7 +44,7 @@ pub use tape::*;
 pub fn stars(efficient: bool, attempts: u16, hints: usize) -> u8 {
     if !efficient {
         1
-    } else if attempts == 1 && hints == 0 {
+    } else if attempts == 1 && hints <= 1 {
         3
     } else {
         2

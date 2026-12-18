@@ -61,7 +61,7 @@ impl Sheet {
                 Puzzle::Decision(desk) => l.bid_example(desk),
             }
             if hints {
-                r.clues(board, app.round.hints);
+                r.clues(board, &app.round.hint());
                 return;
             }
             match board.puzzle {
@@ -147,25 +147,11 @@ impl Sheet {
         ]);
     }
 
-    fn clues(&mut self, board: &Board, count: usize) {
+    fn clues(&mut self, board: &Board, hint: &str) {
         self.section("YOUR GOAL", "REVEAL ONE AT A TIME");
         self.space();
         self.para(Bright, board.objective);
-        for (i, hint) in board.hints.iter().flatten().enumerate() {
-            self.pad_to(5 + 5 * i);
-            if i < count {
-                self.line(Selected, format!(" HINT {} ", i + 1));
-                self.para(if i + 1 == count { Bright } else { Body }, hint);
-            } else {
-                self.line(Ghost, "─".repeat(self.width));
-                let next = if i == count {
-                    "[H] reveal next clue"
-                } else {
-                    "Hidden"
-                };
-                self.line(Dim, format!("HINT {}   /   {next}", i + 1));
-            }
-        }
+        self.para(Bright, hint);
     }
 
     fn wick_example(&mut self, safe: bool) {

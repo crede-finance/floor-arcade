@@ -192,7 +192,7 @@ fn filter_roles_and_retain_the_best_run_after_help() {
         app.input(key);
     }
     solve(&mut app);
-    assert_eq!(app.round.score(), Some(2));
+    assert_eq!(app.round.score(), Some(3));
     assert_eq!(app.progress.campaign[7], 3);
 }
 

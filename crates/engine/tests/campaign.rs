@@ -291,7 +291,7 @@ fn honest_costs_and_meaningful_stars() {
             stars(true, 2, 0),
             stars(true, 1, 0)
         ],
-        [1, 2, 2, 3]
+        [1, 3, 2, 3]
     );
 }
 
@@ -449,5 +449,180 @@ fn closing_bell_separates_today_from_the_final_payment() {
                 assert_eq!(result.scoring_cost.to_string(), "-$28.38")
             }
         }
+    }
+}
+
+#[test]
+fn third_hints_solve_every_board_and_a_year_of_variable_goals() {
+    for board in LEVELS
+        .into_iter()
+        .chain([Level::Practice])
+        .map(|l| l.board(0))
+        .chain((2461400..2461765).map(daily))
+    {
+        if let Puzzle::Path(t) = &board.puzzle
+            && let Some(Outlook::Bell { low, .. }) = t.outlook()
+        {
+            let (cash, pay) = t.limits();
+            if let Some(c) = cash {
+                assert!(t.loans.iter().any(|l| l.cash() < c))
+            }
+            if let Some(p) = pay {
+                assert!(t.loans.iter().any(|l| l.payout(low) < p))
+            }
+        }
+        let mut r = Round::new(board);
+        for _ in 0..2 {
+            for _ in 0..3 {
+                r.act(Action::Hint);
+            }
+            assert!(!r.hint().is_empty());
+            for action in r.suggested() {
+                assert!(r.act(action))
+            }
+            assert!(r.act(Action::Confirm));
+            if matches!(r.phase, Phase::Result(_)) {
+                break;
+            }
+            assert_eq!(r.step_hint, 0)
+        }
+        assert_eq!(
+            r.score(),
+            Some(if r.board.level == Level::Practice {
+                0
+            } else {
+                2
+            })
+        );
+    }
+}
+
+#[test]
+fn hints_follow_every_first_swap_on_the_campaign_and_two_years_of_dailies() {
+    use Action::*;
+    // 25 Dec 2026 through 23 Dec 2028, including 16 Jan 2027 (2461422).
+    let boards = LEVELS
+        .into_iter()
+        .chain([Level::Practice])
+        .map(|l| l.board(0))
+        .chain((2461400..2462130).map(daily));
+    for board in boards {
+        let Puzzle::Path(t) = &board.puzzle else {
+            continue;
+        };
+        let best = t.solutions().min_by_key(|s| s.efficiency).unwrap();
+        let start = || {
+            let mut r = Round::new(board.clone());
+            if t.loans.len() > 1 {
+                assert!(r.act(Pick(best.offer)) && r.act(Confirm));
+            }
+            r
+        };
+        let check_tradeoff = |r: &mut Round| {
+            assert!(r.act(Hint));
+            let text = r.hint();
+            let Phase::Arrange(p) = &r.phase else {
+                unreachable!()
+            };
+            let week = t.play(p.offer, &p.swaps).unwrap();
+            for (i, c) in week.candles.iter().enumerate() {
+                if text.contains(&format!("loss on day {}", i + 1)) {
+                    assert!(c.card.change < 0, "{text}");
+                }
+                if text.contains(&format!("gain on day {}", i + 1)) {
+                    assert!(c.card.change > 0, "{text}");
+                }
+            }
+            if text.contains("while the price is higher") {
+                let [Pick(a), Pick(b)] = r.suggested()[..] else {
+                    panic!("{text}")
+                };
+                assert!(week.candles[a].open > week.candles[b].open, "{text}");
+            }
+        };
+        let mut initial = start();
+        initial.act(Hint);
+        check_tradeoff(&mut initial);
+        for a in 0..t.cards.len() {
+            for b in a + 1..t.cards.len() {
+                let mut r = start();
+                assert!(r.act(Pick(a)) && r.act(Pick(b)));
+                let week = t.play(best.offer, &[Swap { a, b }]).unwrap();
+                let day = week.critical_day();
+                r.act(Hint);
+                let first = r.hint();
+                assert!(
+                    first.contains(&format!(
+                        "Day {} dips to ${}",
+                        day + 1,
+                        week.candles[day].low
+                    )),
+                    "{first}"
+                );
+                check_tradeoff(&mut r);
+                r.act(Hint);
+                let last = r.hint();
+                // Follow the displayed instructions independently of suggested().
+                // In particular, a missing undo or a one-based day error must fail.
+                for phrase in last.trim_end_matches('.').to_lowercase().split(", then ") {
+                    let words = phrase.split_whitespace().collect::<Vec<_>>();
+                    match words.as_slice() {
+                        ["press", "u"] => assert!(r.act(Undo), "{last}"),
+                        ["swap", "days", a, "and", b] => {
+                            for day in [a, b] {
+                                assert!(r.act(Pick(day.parse::<usize>().unwrap() - 1)), "{last}");
+                            }
+                        }
+                        ["press", "enter"] => assert_eq!(last, "Press Enter."),
+                        _ => panic!("Unclear hint: {last}"),
+                    }
+                }
+                assert!(r.act(Confirm), "{last}");
+                assert!(r.score().is_some(), "{:?} {a} {b} {last}", board.level);
+                let Phase::Result(receipt) = &r.phase else {
+                    unreachable!()
+                };
+                assert!(receipt.efficient(), "{last}");
+            }
+        }
+    }
+}
+
+#[test]
+fn hint_three_preserves_useful_picks_and_counts_every_required_undo() {
+    use Action::*;
+    for (level, input, expected) in [
+        (
+            Level::Gap,
+            vec![Pick(0), Pick(1)],
+            "Press U, then swap days 1 and 4.",
+        ),
+        (Level::Gap, vec![Pick(3)], "Pick day 1."),
+        (Level::Double, vec![Pick(5), Pick(0)], "Swap days 3 and 7."),
+        (
+            Level::Double,
+            vec![Pick(0), Pick(5), Pick(6)],
+            "Pick day 3.",
+        ),
+        (
+            Level::Double,
+            vec![Pick(0), Pick(1), Pick(2), Pick(3)],
+            "Press U twice, then swap days 1 and 6, then swap days 3 and 7.",
+        ),
+        (
+            Level::Double,
+            vec![Pick(0), Pick(1), Pick(2)],
+            "Press U twice, then swap days 1 and 6, then swap days 3 and 7.",
+        ),
+    ] {
+        let mut r = Round::new(level.board(0));
+        for key in input.into_iter().chain([Hint; 3]) {
+            assert!(r.act(key));
+        }
+        assert_eq!(r.hint(), expected);
+        for key in r.suggested() {
+            assert!(r.act(key));
+        }
+        assert!(r.act(Confirm) && r.score().is_some());
     }
 }
