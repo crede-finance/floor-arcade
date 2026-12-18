@@ -1,9 +1,10 @@
-//! One recorded quote grid, two hypothetical purchases. Every size starts
+//! One fixed quote grid, two hypothetical purchases. Every size starts
 //! at the same pool state. Selling 20 and then 5 against fresh pools would
 //! spend the first 20 tokens' liquidity twice.
 
 use crate::Money;
 
+/// Reported HyperCore bid for 31.29 tokens. The raw snapshot is unavailable.
 pub const SPOT_BID: Money = Money::cents(11_985);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,8 +32,8 @@ impl Quote {
     }
 }
 
-// 15 Dec 2026, Elysium block 25,509,207. The matching spot snapshot
-// displayed 31.29 at $119.85. Only the disjoint direct and HYPE legs add.
+// Recorded at Elysium block 25,509,207 on 15 Dec 2026 at 22:52 UTC.
+// See docs/last-bid.md for the calls. Only disjoint pool routes add.
 fn quote(tokens: u8, direct: Money, via_hype: Money) -> Quote {
     let benchmark = SPOT_BID.ratio(i64::from(tokens), 1);
     Quote {
@@ -59,5 +60,20 @@ impl Route {
             (Self::Split, false) => quote(20, direct, Money::from_micros(1_752_366_247)),
             (Self::Split, true) => quote(25, direct, twenty),
         }
+    }
+}
+
+impl Route {
+    pub fn suggested() -> Self {
+        [Self::ViaHype, Self::Split]
+            .into_iter()
+            .max_by_key(|r| r.quote(false).gross())
+            .unwrap()
+    }
+    pub fn extra_sale(self) -> Money {
+        self.quote(true).proceeds() - self.quote(false).proceeds()
+    }
+    pub fn buy_extra(self) -> bool {
+        self.extra_sale() > five().cost
     }
 }
