@@ -73,7 +73,9 @@ fn every_board_starts_unsolved_and_has_choices() {
                     }
                 }
                 Puzzle::Decision(desk) => {
-                    let reports: Vec<_> = (0..desk.choices().len())
+                    let reports: Vec<_> = desk
+                        .available_choices()
+                        .into_iter()
                         .map(|i| desk.play(i).unwrap())
                         .collect();
                     assert!(reports.iter().any(|r| r.miss.is_some()));
@@ -81,7 +83,7 @@ fn every_board_starts_unsolved_and_has_choices() {
                         reports.iter().any(|r| r.miss.is_none() && r.efficient),
                         "{desk:?}"
                     );
-                    assert!(desk.play(reports.len()).is_none());
+                    assert!(desk.play(desk.choices().len()).is_none());
                 }
             }
         }
@@ -90,6 +92,91 @@ fn every_board_starts_unsolved_and_has_choices() {
             "{singles:?}"
         );
     }
+}
+
+#[test]
+fn each_playable_desk_choice_reaches_its_own_receipt() {
+    use Action::*;
+    for level in LEVELS {
+        let board = level.board(0);
+        let Puzzle::Decision(desk) = board.puzzle else {
+            continue;
+        };
+        let enabled = desk.available_choices();
+        for i in 0..desk.choices().len() {
+            let report = desk.play(i).unwrap();
+            let blocked = matches!(
+                report.outcome,
+                DeskOutcome::Listed { .. } | DeskOutcome::Unfunded { .. }
+            );
+            assert_eq!(enabled.contains(&i), !blocked, "{level:?} row {i}");
+            let mut round = Round::new(board.clone());
+            assert!(matches!(round.phase, Phase::Choose(j) if j == enabled[0]));
+            if blocked {
+                assert!(!round.act(Pick(i)));
+                assert!(matches!(round.phase, Phase::Choose(j) if j == enabled[0]));
+                // Even a stale selection supplied by another client cannot submit.
+                round.phase = Phase::Choose(i);
+                assert!(!round.act(Confirm));
+                assert_eq!(round.attempts, 0);
+                continue;
+            }
+            assert!(round.act(Pick(i)));
+            assert!(matches!(round.phase, Phase::Choose(j) if i == j));
+            assert!(round.act(Confirm));
+            let Phase::Result(Receipt::Decision(result)) = round.phase else {
+                panic!("{level:?} row {i} did not finish")
+            };
+            assert_eq!(result.loan(), report.loan());
+            assert_eq!(result.lines(), report.lines());
+            assert_eq!(result.miss, report.miss);
+            assert_eq!(round.attempts, 1);
+        }
+    }
+}
+
+#[test]
+fn quotes_skip_ineligible_loans_but_keep_failed_goals_inspectable() {
+    use Action::*;
+    let mut board = Level::Bell.board(0);
+    // A funded loan with insufficient downside protection can be inspected.
+    assert_eq!(board.puzzle.available_choices(), [0, 1, 2]);
+    let Puzzle::Path(tape) = &mut board.puzzle else {
+        unreachable!()
+    };
+    // Synthetic terms outside the buffered limit, independent of the bell.
+    tape.loans[1].principal = tape.loans[1].ceiling();
+    assert_eq!(board.puzzle.available_choices(), [0, 2]);
+    let mut round = Round::new(board.clone());
+    assert!(!round.act(Pick(1)));
+    assert!(round.act(Cycle));
+    assert!(matches!(round.phase, Phase::Choose(2)));
+    assert!(round.act(Previous));
+    assert!(matches!(round.phase, Phase::Choose(0)));
+
+    let Puzzle::Path(tape) = &mut board.puzzle else {
+        unreachable!()
+    };
+    tape.loans[0].principal = tape.loans[0].ceiling();
+    let mut round = Round::new(board);
+    assert!(matches!(round.phase, Phase::Choose(2)));
+    assert!(!round.act(Cycle));
+    assert!(!round.act(Previous));
+    assert!(!round.act(Confirm));
+    assert!(matches!(round.phase, Phase::Choose(2)));
+    assert_eq!(round.attempts, 0);
+
+    // A single eligible offer that meets the targets still locks in one key.
+    let mut board = Level::Bell.board(0);
+    let Puzzle::Path(tape) = &mut board.puzzle else {
+        unreachable!()
+    };
+    for i in [0, 2] {
+        tape.loans[i].principal = tape.loans[i].ceiling();
+    }
+    let mut round = Round::new(board);
+    assert!(round.act(Confirm));
+    assert!(matches!(round.phase, Phase::Arrange(p) if p.offer == 1));
 }
 
 #[test]
@@ -124,7 +211,7 @@ fn the_bell_changes_receipts_but_never_the_best_plan() {
                 .unwrap()
         };
         assert_eq!(best(0), best(1));
-        let offer = 2;
+        let offer = if level == Level::Bell { 1 } else { 2 };
         assert_eq!(best(0).offer, offer);
         let cost = |seed| tape(level, seed).play(offer, &[]).unwrap().cost().micros();
         assert_ne!(cost(0), cost(1));
@@ -136,6 +223,7 @@ fn the_bell_changes_receipts_but_never_the_best_plan() {
 fn a_year_of_dailies_has_different_optimal_strikes_per_template() {
     let mut strikes = BTreeMap::<_, BTreeSet<_>>::new();
     let mut orders = BTreeSet::new();
+    let mut cheaper = 0;
     for day in 2461400..2461765 {
         let Board { level, puzzle, .. } = daily(day);
         let Puzzle::Path(t) = puzzle else {
@@ -150,17 +238,34 @@ fn a_year_of_dailies_has_different_optimal_strikes_per_template() {
         );
         // All choices here have the same debt, so any safe path works with every eligible strike.
         let best = t.solutions().min_by_key(|s| s.efficiency).unwrap();
+        let Goal::Hedge { cash, .. } = t.goal else {
+            panic!()
+        };
+        let highest = t
+            .loans
+            .iter()
+            .rposition(|loan| loan.cash() >= cash)
+            .unwrap();
+        cheaper += usize::from(best.offer < highest);
         strikes.entry(level.title()).or_default().insert(best.offer);
         let Puzzle::Path(other) = daily(day).puzzle else {
             unreachable!()
         };
-        assert_eq!((t.cards, t.finish), (other.cards, other.finish));
+        assert_eq!(
+            (t.cards, t.finish, t.loans),
+            (other.cards, other.finish, other.loans)
+        );
     }
     assert!(
         orders.len() >= 300,
         "only {} distinct daily paths",
         orders.len()
     );
+    assert!(
+        cheaper >= 60,
+        "only {cheaper} days reward comparing premiums"
+    );
+    assert_eq!(strikes[Level::Futures.title()].len(), 3);
     assert_eq!(strikes.len(), 2);
     assert!(strikes.values().all(|choices| choices.len() > 1));
 }
@@ -200,6 +305,30 @@ fn default_decisions_separate_claims_and_unsold_lots() {
     assert!(output(Desk::Surplus, 2).contains("Lender receives $8,400 of $8,400   Surplus $0"));
     assert!(output(Desk::Credit, 1).contains("Remaining loan loss $1,000"));
     assert!(output(Desk::Credit, 2).contains("Extra to borrower $3,000"));
+}
+
+#[test]
+fn lender_misses_show_the_gap_and_the_direction_to_retry() {
+    let miss = |desk: Desk, i| desk.play(i).unwrap().miss.unwrap();
+    assert_eq!(
+        miss(Desk::Storm, 1),
+        "You lost $1,500, which is $800 too much. Choose a higher price."
+    );
+    for i in [3, 4] {
+        assert_eq!(
+            miss(Desk::Storm, i),
+            "You lost nothing. The goal is a $700 loss. Choose a lower price."
+        );
+    }
+    assert!(miss(Desk::Surplus, 0).contains("$900 including interest. Choose a higher price."));
+    assert_eq!(
+        miss(Desk::Surplus, 4),
+        "The sale brought $900 more than you were owed. Choose a lower price."
+    );
+    assert_eq!(
+        miss(Desk::Credit, 1),
+        "The sale brought $4,500. This loan owes $8,516.30. Choose a loan the sale can repay."
+    );
 }
 
 #[test]
@@ -286,4 +415,39 @@ fn practice_and_near_misses_explain_the_actual_threshold() {
         }
         .eligible()
     );
+}
+
+#[test]
+fn campaign_bells_can_land_in_all_four_combinations() {
+    let high = |level, day| {
+        let Finish::Bell { high, actual, .. } = tape(level, day).finish else {
+            panic!()
+        };
+        actual == high
+    };
+    let draws: BTreeSet<_> = (2461400..2461765)
+        .map(|d| (high(Level::Futures, d), high(Level::Bell, d)))
+        .collect();
+    assert_eq!(draws.len(), 4);
+}
+
+#[test]
+fn closing_bell_separates_today_from_the_final_payment() {
+    let t = tape(Level::Bell, 1);
+    for (i, (cash, paid)) in [(629342, 0), (626546, 150), (600000, 600)]
+        .into_iter()
+        .enumerate()
+    {
+        let loan = t.loans[i];
+        assert_eq!(loan.cash(), Money::cents(cash));
+        assert_eq!(loan.payout(159), Money::dollars(paid));
+        for b in [5, 6] {
+            let result = t.play(i, &[Swap { a: 4, b }]).unwrap();
+            assert!(result.sale.is_none());
+            assert_eq!(result.miss.is_none(), i == 1);
+            if i == 1 {
+                assert_eq!(result.scoring_cost.to_string(), "-$28.38")
+            }
+        }
+    }
 }

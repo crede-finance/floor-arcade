@@ -1,4 +1,4 @@
-use crate::{Board, Efficiency, Level, Puzzle, Replay, Report, Swap, stars};
+use crate::{Board, Efficiency, Level, Puzzle, Replay, Report, Swap, Tape, stars};
 
 #[derive(Debug)]
 pub struct Plan {
@@ -14,6 +14,18 @@ impl Plan {
             swaps: vec![],
             first: None,
         }
+    }
+
+    pub fn can_pick(&self, tape: &Tape) -> bool {
+        self.swaps.len() < tape.max_swaps
+    }
+
+    pub fn can_undo(&self) -> bool {
+        self.first.is_some() || !self.swaps.is_empty()
+    }
+
+    pub fn can_confirm(&self) -> bool {
+        self.first.is_none() && !self.swaps.is_empty()
     }
 }
 
@@ -63,6 +75,7 @@ pub struct Round {
     pub phase: Phase,
     pub attempts: u16,
     pub hints: usize,
+    pub step_hint: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,17 +91,65 @@ pub enum Action {
     Retry,
 }
 
+impl Phase {
+    fn opening(puzzle: &Puzzle) -> Self {
+        let choices = puzzle.available_choices();
+        let first = *choices.first().expect("every board has a playable choice");
+        if matches!(puzzle, Puzzle::Path(tape) if tape.loans.len() == 1) {
+            Self::Arrange(Plan::new(first))
+        } else {
+            Self::Choose(first)
+        }
+    }
+
+    fn select(&mut self, puzzle: &Puzzle, action: Action) -> bool {
+        use Action::*;
+        match self {
+            Self::Choose(selected) => {
+                let choices = puzzle.available_choices();
+                match action {
+                    Pick(i) if choices.contains(&i) => *selected = i,
+                    Cycle | Previous if choices.len() > 1 => {
+                        let step = if action == Cycle {
+                            1
+                        } else {
+                            choices.len() - 1
+                        };
+                        let Some(i) = choices.iter().position(|i| i == selected) else {
+                            return false;
+                        };
+                        *selected = choices[(i + step) % choices.len()];
+                    }
+                    _ => return false,
+                }
+            }
+            Self::Arrange(plan) => {
+                let (Pick(i), Puzzle::Path(tape)) = (action, puzzle) else {
+                    return false;
+                };
+                if i >= tape.cards.len() || !plan.can_pick(tape) {
+                    return false;
+                }
+                match plan.first.take() {
+                    None => plan.first = Some(i),
+                    Some(a) if a != i => plan.swaps.push(Swap { a, b: i }),
+                    Some(_) => {}
+                }
+            }
+            Self::Result(_) => return false,
+        }
+        true
+    }
+}
+
 impl Round {
     pub fn new(board: Board) -> Self {
-        let phase = match &board.puzzle {
-            Puzzle::Path(tape) if tape.loans.len() == 1 => Phase::Arrange(Plan::new(0)),
-            Puzzle::Path(_) | Puzzle::Decision(_) => Phase::Choose(0),
-        };
         Self {
+            phase: Phase::opening(&board.puzzle),
             board,
-            phase,
             attempts: 0,
             hints: 0,
+            step_hint: 0,
         }
     }
 
@@ -107,107 +168,102 @@ impl Round {
         }
     }
 
-    fn retry(&mut self) {
-        let fresh = Self::new(self.board.clone());
-        if self.score().is_some() {
-            *self = fresh;
-        } else {
-            self.phase = fresh.phase;
-        }
+    /// Restarting after seeing a hidden path spends the same attempt as Retry.
+    pub fn restart_attempts(&self) -> u16 {
+        let revealed = matches!(self.phase, Phase::Arrange(_))
+            && matches!(&self.board.puzzle, Puzzle::Path(t) if t.loans.len() > 1);
+        self.attempts.saturating_add(u16::from(revealed))
     }
 
     /// Apply one input. A complete pair stages a swap without consuming an
     /// attempt. Confirmation requires at least one pair and no half-picked day.
-    /// After a miss, the first number is also the first pick of the next try.
-    pub fn act(&mut self, action: Action) {
+    /// An unavailable action returns false and leaves even a miss receipt intact.
+    pub fn act(&mut self, action: Action) -> bool {
         use Action::*;
-        if action == Hint && self.score().is_none() {
-            self.hints = (self.hints + 1).min(self.board.hints.len());
-            return;
-        }
-        if matches!(self.phase, Phase::Result(_))
-            && self.score().is_none()
-            && matches!(action, Pick(_) | Cycle | Previous | Confirm)
-        {
-            self.retry();
-            if action == Confirm {
-                return;
-            }
-        }
+        let missed = matches!(&self.phase, Phase::Result(r) if r.miss().is_some());
         match action {
-            Retry
-                if matches!(self.phase, Phase::Arrange(_))
-                    && matches!(&self.board.puzzle,Puzzle::Path(t) if t.loans.len()>1) =>
-            {
-                // Seeing the path, then reopening offers, is no longer a blind first attempt.
-                self.attempts = self.attempts.saturating_add(1);
-                self.retry();
+            Hint if self.score().is_none() => {
+                self.step_hint = (self.step_hint + 1).min(3);
+                self.hints = self.hints.max(self.step_hint);
             }
-            Retry => self.retry(),
-            Pick(_) | Cycle | Previous => match &mut self.phase {
-                Phase::Choose(selected) => {
-                    let count = match &self.board.puzzle {
-                        Puzzle::Path(tape) => tape.loans.len(),
-                        Puzzle::Decision(desk) => desk.choices().len(),
-                    };
-                    match action {
-                        Pick(i) if i < count => *selected = i,
-                        Cycle => *selected = (*selected + 1) % count,
-                        Previous => *selected = (*selected + count - 1) % count,
-                        _ => {}
-                    }
-                }
-                Phase::Arrange(plan) => {
-                    let (Pick(i), Puzzle::Path(tape)) = (action, &self.board.puzzle) else {
-                        return;
-                    };
-                    if i >= tape.cards.len() || plan.swaps.len() >= tape.max_swaps {
-                        return;
-                    }
-                    match plan.first.take() {
-                        None => plan.first = Some(i),
-                        Some(a) if a != i => plan.swaps.push(Swap { a, b: i }),
-                        Some(_) => {}
-                    }
-                }
-                Phase::Result(_) => {}
-            },
-            Undo => {
-                if let Phase::Arrange(plan) = &mut self.phase
-                    && plan.first.take().is_none()
+            Hint => return false,
+            Retry => {
+                self.step_hint = 0;
+                if let (Phase::Result(Receipt::Path { replay, .. }), Puzzle::Path(t)) =
+                    (&self.phase, &self.board.puzzle)
+                    && replay.sale.is_some()
+                    && t.average(replay.loan).is_some()
+                    && t.offer_miss(replay.loan).is_none()
                 {
+                    let offer = t.loans.iter().position(|&l| l == replay.loan).unwrap();
+                    self.phase = Phase::Arrange(Plan::new(offer));
+                    return true;
+                }
+                if self.score().is_some() {
+                    self.attempts = 0;
+                    self.hints = 0;
+                } else {
+                    self.attempts = self.restart_attempts();
+                }
+                self.phase = Phase::opening(&self.board.puzzle);
+            }
+            Pick(_) | Cycle | Previous | Confirm if missed => {
+                // A valid first key can start the next try directly.
+                let mut next = Phase::opening(&self.board.puzzle);
+                if action != Confirm && !next.select(&self.board.puzzle, action) {
+                    return false;
+                }
+                self.phase = next;
+            }
+            Pick(_) | Cycle | Previous => return self.phase.select(&self.board.puzzle, action),
+            Undo => {
+                let Phase::Arrange(plan) = &mut self.phase else {
+                    return false;
+                };
+                if !plan.can_undo() {
+                    return false;
+                }
+                if plan.first.take().is_none() {
                     plan.swaps.pop();
                 }
             }
-            Confirm => self.confirm(),
-            Hint => {}
+            Confirm => return self.confirm(),
         }
+        true
     }
 
-    fn confirm(&mut self) {
+    fn confirm(&mut self) -> bool {
+        if let Phase::Choose(index) = self.phase
+            && !self.board.puzzle.available_choices().contains(&index)
+        {
+            return false;
+        }
         let receipt = match (&self.phase, &self.board.puzzle) {
-            (Phase::Choose(offer), Puzzle::Path(_)) => {
+            (Phase::Choose(offer), Puzzle::Path(tape)) => {
+                // Keep every funded quote inspectable. Only public, binding
+                // targets can prevent a lock, never the hidden week or draw.
+                if tape.offer_miss(tape.loans[*offer]).is_some() {
+                    return false;
+                }
+                self.step_hint = 0;
                 self.phase = Phase::Arrange(Plan::new(*offer));
-                return;
+                return true;
             }
             (Phase::Choose(index), Puzzle::Decision(desk)) => {
                 Receipt::Decision(desk.play(*index).expect("choice comes from this desk"))
             }
-            (Phase::Arrange(plan), Puzzle::Path(tape))
-                if plan.first.is_none() && !plan.swaps.is_empty() =>
-            {
-                Receipt::Path {
-                    replay: tape
-                        .play(plan.offer, &plan.swaps)
-                        .expect("validated day pair"),
-                    swaps: plan.swaps.len(),
-                    best: tape.best().expect("every published board has a solution"),
-                }
-            }
-            (Phase::Result(_), _) | (Phase::Arrange(_), _) => return,
+            (Phase::Arrange(plan), Puzzle::Path(tape)) if plan.can_confirm() => Receipt::Path {
+                replay: tape
+                    .play(plan.offer, &plan.swaps)
+                    .expect("validated day pair"),
+                swaps: plan.swaps.len(),
+                best: tape.best().expect("every published board has a solution"),
+            },
+            (Phase::Result(_), _) | (Phase::Arrange(_), _) => return false,
         };
         self.attempts = self.attempts.saturating_add(1);
         self.phase = Phase::Result(receipt);
+        true
     }
 }
 

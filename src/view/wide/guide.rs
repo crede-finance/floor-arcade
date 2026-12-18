@@ -151,7 +151,7 @@ impl Sheet {
         self.section("YOUR GOAL", "REVEAL ONE AT A TIME");
         self.space();
         self.para(Bright, board.objective);
-        for (i, hint) in board.hints.iter().enumerate() {
+        for (i, hint) in board.hints.iter().flatten().enumerate() {
             self.pad_to(5 + 5 * i);
             if i < count {
                 self.line(Selected, format!(" HINT {} ", i + 1));

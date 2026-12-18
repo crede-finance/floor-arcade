@@ -248,7 +248,9 @@ impl App {
         if let Some(dialog) = self.overlay {
             match (dialog, key) {
                 (Overlay::Quit, Char('y' | 'q') | Enter) => return Effect::Exit,
-                (Overlay::Hint, Char('h')) if self.round.hints < 3 => self.round.act(Action::Hint),
+                (Overlay::Hint, Char('h')) if self.round.hints < 3 => {
+                    self.round.act(Action::Hint);
+                }
                 (Overlay::Quit, Char('n') | Escape) => self.overlay = None,
                 (Overlay::Quit, _) => {}
                 (_, Char('q')) => self.overlay = Some(Overlay::Quit),

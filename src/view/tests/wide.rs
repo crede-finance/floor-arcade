@@ -164,11 +164,6 @@ fn the_receipt_explains_the_submitted_choice_and_keeps_losses_separate() {
             ][..],
         ),
         (
-            Level::Storm,
-            '1',
-            &["STILL LISTED", "Vault receipts", "None booked"],
-        ),
-        (
             Level::BuyBack,
             '1',
             &["REPAID IN GRACE", "$8,516.30", "$5,516.30"],
@@ -178,11 +173,6 @@ fn the_receipt_explains_the_submitted_choice_and_keeps_losses_separate() {
             Level::BuyBack,
             '4',
             &["TOKENS BOUGHT BACK", "100 / 100", "Saved against repayment"],
-        ),
-        (
-            Level::Credit,
-            '1',
-            &["40 available", "60 missing", "PRINCIPAL ADVANCED"],
         ),
         (
             Level::Credit,

@@ -57,13 +57,29 @@ pub enum Puzzle {
     Decision(Desk),
 }
 
+impl Puzzle {
+    /// Original zero-based row numbers, so shortcuts stay stable when a
+    /// quote or bid is unavailable. The hidden path and bell are irrelevant.
+    pub fn available_choices(&self) -> Vec<usize> {
+        match self {
+            Self::Path(tape) => tape
+                .loans
+                .iter()
+                .enumerate()
+                .filter_map(|(i, loan)| loan.eligible().then_some(i))
+                .collect(),
+            Self::Decision(desk) => desk.available_choices(),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Board {
     pub level: Level,
     pub puzzle: Puzzle,
     pub objective: &'static str,
     pub brief: &'static str,
-    pub hints: [&'static str; 3],
+    pub hints: Option<[&'static str; 2]>,
     pub lesson: &'static str,
 }
 
@@ -80,6 +96,13 @@ impl Level {
         }
     }
 
+    pub fn slug(self) -> String {
+        self.title()
+            .trim_end_matches('?')
+            .to_ascii_lowercase()
+            .replace(' ', "-")
+    }
+
     pub fn title(self) -> &'static str {
         use Level::*;
         match self {
@@ -91,7 +114,7 @@ impl Level {
             Double => "Double Dip",
             Storm => "Perfect Storm",
             BuyBack => "Walk Away?",
-            Surplus => "Buyer's Revenge",
+            Surplus => "Paid in Full",
             Credit => "Credit Committee",
             Headroom => "Headroom",
             Futures => "Two Futures",
@@ -108,28 +131,26 @@ impl Level {
         let (puzzle, objective, brief, hints, lesson) = match self {
             Practice => (
                 price(Goal::Practice, &[(-8, 0), (6, 15), (-3, 0)]),
-                "Keep every low above the sale line to save the loan.",
-                "At 80% loan-to-value, margin sells your 50 tokens. A low alone can trigger it. Floor lets you wait until repayment.",
-                [
-                    "Follow the day with the smallest LOW. Which move came just before it?",
-                    "A loss lowers the start of the next day. A gain lifts it.",
-                    "A dip is safer near the $180 start than after a loss.",
-                ],
-                "Margin survived the dip. The same three moves still ended at $175.",
+                "Swap two days to keep your tokens.",
+                "Swap the order of two days. The gain or loss travels with the day.",
+                Some([
+                    "Day 2 drops to $157. The sale line is $157.59.",
+                    "Day 1 loses $8 just before it. Put the day that gains $6 first.",
+                ]),
+                "The ordinary loan survived the dip. The same three moves still ended at $175.",
             ),
             Bounce => (
                 price(
                     Goal::Bounce,
                     &[(12, 0), (4, 0), (-6, 0), (6, 22), (-10, 0), (-4, 0), (8, 0)],
                 ),
-                "Force margin to sell. Close above the line that day.",
-                "You are the villain. Force the first low through the 80% sale line on a day that recovers before the close.",
-                [
-                    "A gain can hide a sharp dip. Compare LOW and CLOSE.",
-                    "Only a move with a wick can dip below both open and close.",
-                    "Lower the start of the dip without forcing an earlier sale.",
-                ],
-                "Margin lost the rebound. Floor kept the tokens through expiry without needing a put payout.",
+                "Trigger an early sale on a day that recovers.",
+                "As the trader, make the ordinary loan sell on a day that recovers. This is separate from a Floor loan.",
+                Some([
+                    "Day 4 dips, then recovers. Its lowest price of $168 is $10.33 above the line.",
+                    "Start day 4 at least $11 lower. Put a losing day in place of day 1, which gains $12.",
+                ]),
+                "The borrower missed the recovery after the ordinary loan sold the tokens.",
             ),
             Gap => (
                 price(
@@ -144,14 +165,13 @@ impl Level {
                         (-10, 0),
                     ],
                 ),
-                "Save margin while the $162 Floor put pays $100.",
-                "Keep every low above the line. A put pays 50 times the amount that the last price falls below the strike.",
-                [
-                    "Look for the first dangerous cluster of losses.",
-                    "A swap cannot change the sum of all moves.",
-                    "Bring a gain forward to cushion the early lows.",
-                ],
-                "Margin survived. Floor paid $2 per token even though no sale occurred.",
+                "Keep your tokens through the early dips.",
+                "Keep each day above the sale line. A put pays 50 times the gap below the put strike at the final price.",
+                Some([
+                    "Day 2 drops to $153. The sale line is $157.59.",
+                    "Days 1 to 3 all lose. Move the $12 gain on day 4 to the front.",
+                ]),
+                "The ordinary loan survived. Floor paid $2 per token even though no sale occurred.",
             ),
             Squeeze => (
                 price(
@@ -168,14 +188,13 @@ impl Level {
                         (-12, 6),
                     ],
                 ),
-                "Keep margin. Take $6250 now. Collect $100+ from the put.",
-                "Borrow enough to net $6250. The premium raises principal and the matching margin sale line. Forecast $158 to $174.",
-                [
-                    "The same cash can require more debt with a bigger premium.",
-                    "Each $1 below strike pays $50. Count the premium only once.",
-                    "Check the last wick against the sale line of your chosen loan.",
-                ],
-                "Matching cash changes debt. A higher strike can cut financing cost but leave less room above the line.",
+                "Keep your tokens and get at least $100 from the put.",
+                "Receive $6,250 today. The put cost raises the amount borrowed and the sale line. Forecast $158 to $174.",
+                Some([
+                    "The forecast is $158 to $174. A $153 put pays nothing in that range.",
+                    "At $158 the $171 put pays $650 and costs $119.46.",
+                ]),
+                "Matching cash changes debt. A higher put strike can cut your cost but leave less room above the line.",
             ),
             House => (
                 price(
@@ -190,14 +209,13 @@ impl Level {
                         (14, 0),
                     ],
                 ),
-                "Save margin. Get a payout smaller than the premium.",
+                "Keep your tokens. Get a payment below the put cost.",
                 "Find insurance that pays yet still costs money. Forecast $165 to $175. A $1 gap pays $50.",
-                [
-                    "A put above the last price pays. A put below it expires unused.",
-                    "Divide the premium by 50 to find the break-even gap.",
-                    "Rescue the first group of losses before the wick hits.",
-                ],
-                "The put paid $50 against a $119.46 premium. Floor cost $69.46 more than holding margin.",
+                Some([
+                    "The forecast is $165 to $175. Only a put strike above the final price pays.",
+                    "$153 and $162 can never pay.",
+                ]),
+                "The put paid $50 against a $119.46 put cost. You paid $69.46 for protection after that payment.",
             ),
             Double => {
                 let mut tape = Tape::new(
@@ -215,70 +233,64 @@ impl Level {
                 tape.max_swaps = 2;
                 (
                     Path(tape),
-                    "Save margin through both dips in two swaps.",
+                    "Keep your tokens through both dips in two swaps.",
                     "A borrower needs the tokens intact. Reorder up to two pairs before replay. Both wicks travel with their moves.",
-                    [
-                        "Find the lowest day. How high must it open to survive?",
-                        "One strong day may need to protect two separate dips.",
-                        "Use one swap to build a peak and one to move the deepest dip.",
-                    ],
+                    Some([
+                        "Days 4, 5 and 7 all fall below the line.",
+                        "Put the biggest gain (day 6) first. Then move day 7 to where the price is highest.",
+                    ]),
                     "Two changes rescued the path. Floor required neither.",
                 )
             }
             Storm => (
                 Decision(Desk::Storm),
-                "Cost the vault exactly $700 of principal.",
-                "The borrower defaulted after 6h of grace. Bid for all 100 tokens in a Dutch auction. Buyers can wait.",
-                [
-                    "The put covers the stock at expiry. The lot can sell for less.",
-                    "Ignore missed interest when calculating lost principal.",
-                    "Subtract the put from target recovery before dividing by 100.",
-                ],
-                "The $1200 sale discount used $500 of cushion and cost the vault $700 of principal.",
+                "Which sale price costs you exactly $700 of the $8,500 you lent?",
+                "The borrower missed repayment. Pick a sale price for all 100 tokens.",
+                Some([
+                    "The put already paid $3,000 of the $8,500 loan. The sale pays the rest.",
+                    "$8,500 - $3,000 - $700 loss = $4,800 from the sale.",
+                ]),
+                "The sale and put left you $700 below what you lent.",
             ),
             BuyBack => (
                 Decision(Desk::BuyBack),
-                "Keep 100 tokens for a net outlay of $5000 or less.",
+                "Keep 100 tokens and spend at most $5,000.",
                 "You have 6h after expiry to repay. Otherwise you default and may compete in a Dutch auction. A rival waits at $47.",
-                [
-                    "Repayment needs the full bill up front. Claim the put afterward.",
-                    "Walking away gives up the tokens. Winning the lot gets them back.",
-                    "Outbid the rival without spending more than your budget.",
-                ],
-                "Default and rebuy saved money here at the vault's expense. A stronger rival could take the tokens.",
+                Some([
+                    "Repaying costs $8,516.30 - $3,000 = $5,516.30. That is over $5,000.",
+                    "Bid above the rival's $47, but at most $5,000 / 100 = $50.",
+                ]),
+                "Buying back saved you money at the lender's expense. A stronger rival could take the tokens.",
             ),
             Surplus => (
                 Decision(Desk::Surplus),
-                "Pay the vault in full. Leave the borrower $0 surplus.",
-                "The borrower defaulted after 6h of grace. Bid as little as possible in the Dutch auction while covering the bill.",
-                [
-                    "The vault receives principal first, then interest.",
-                    "Every dollar left over belongs to the borrower.",
-                    "Subtract the put from the total due. Divide by 100 tokens.",
-                ],
-                "The discount consumed the borrower's surplus. Any lower sale would hurt the vault.",
+                "Which sale price repays you in full with nothing left over?",
+                "The borrower missed repayment. Find the exact price that repays your loan with interest.",
+                Some([
+                    "The lender is owed $8,400. The put paid $3,000.",
+                    "The sale must bring exactly $5,400.",
+                ]),
+                "You were repaid exactly. A lower price would leave you unpaid.",
             ),
             Credit => (
                 Decision(Desk::Credit),
                 "Fund a loan the sale alone can repay in full.",
-                "You are the lender. The borrower defaults and the put is late. A buyer waits at $45 through a 6h Dutch auction.",
-                [
-                    "A screen quote needs executable coverage for the entire lot.",
-                    "With no settlement the auction opens against the strike after the deadline.",
-                    "Compare 100 times the buyer limit with principal plus interest.",
-                ],
-                "Size and timing matter. A late put first fills the vault's remaining claim, then pays the borrower.",
+                "The borrower defaults and the put is late. A dealer waits at $45 through a 6h Dutch auction.",
+                Some([
+                    "The put is late. Only the sale can repay you: 100 x $45 = $4,500.",
+                    "Find a loan with at most $4,500 due and all 100 puts available.",
+                ]),
+                "The sale alone repaid you. A late put goes to the borrower here.",
             ),
             Headroom => (
                 Decision(Desk::Headroom),
-                "Get $8250+ today. Minimize financing cost at expiry.",
-                "Pledge 100 tokens at $100. The 5% buffer caps principal plus interest at 95% of strike value. Forecast $82 to $99.",
-                [
-                    "The cap includes the entire week's interest.",
-                    "Use the premium for 100 puts. The screen only prices a small fill.",
-                    "A higher strike can raise principal and still leave less cash.",
-                ],
-                "Compare cash after the full premium. A bigger loan need not deliver more spendable cash.",
+                "Get at least $8,250 today. Pay as little as possible.",
+                "Pledge 100 tokens at $100. The 5% buffer caps the amount borrowed plus interest at 95% of the put strike value. Forecast $82 to $99.",
+                Some([
+                    "Offer 1 gives you $7,994.54. You need $8,250.",
+                    "The $95 put costs $550.91 more, with interest, and can pay at most $500 more.",
+                ]),
+                "A bigger loan can leave less cash after the put cost.",
             ),
             Futures | Bell => {
                 let (low, high, protection, cards) = if self == Futures {
@@ -319,25 +331,29 @@ impl Level {
                     },
                     &cards,
                 );
+                if self == Bell {
+                    tape.loans[2].premium = Money::dollars(300);
+                }
+                let draw = if self == Bell {
+                    seed.wrapping_mul(0x85ebca6b) >> 31
+                } else {
+                    seed
+                };
                 tape.finish = Finish::Bell {
                     low,
                     high,
-                    actual: if seed.is_multiple_of(2) { low } else { high },
+                    actual: if draw.is_multiple_of(2) { low } else { high },
                 };
                 (
                     Path(tape),
                     if self == Bell {
-                        "Keep margin. $6180+ cash. Cover $100+ at the low bell."
+                        "Get at least $6,180 today and $100 or more from the put at $159."
                     } else {
-                        "Keep margin and $6180+ cash. Minimize actual cost."
+                        "Pick the best average and keep your tokens."
                     },
-                    "One last print follows day 7. Both endings must be safe. Only the revealed ending determines financing cost.",
-                    [
-                        "Check both possible endings before committing.",
-                        "A higher final price helps the tokens but pays less on the put.",
-                        "The low ending tests cover. The high ending tests the premium.",
-                    ],
-                    "The bell set the payout. A low financing cost can still come with a loss on the tokens.",
+                    "Both final prices are equally likely in this game. Compare the averages, then rearrange the week.",
+                    None,
+                    "The final price set the payment. You can end ahead on the loan while your stock loses value.",
                 )
             }
         };
@@ -364,6 +380,16 @@ pub fn daily(day: u32) -> Board {
     let Puzzle::Path(tape) = &mut board.puzzle else {
         unreachable!()
     };
+    // Draw the price of each layer of protection separately from the
+    // bell. Keep premiums increasing and convex across the three strikes.
+    let quotes = day.wrapping_mul(0x27d4eb2d).rotate_left(11);
+    tape.loans[1].premium = Money::cents(2400 + (quotes % 7800) as i32);
+    tape.loans[2].premium = Money::cents(21100 + ((quotes >> 13) % 16000) as i32);
+    let higher_cash = quotes & (1 << 30) != 0;
+    if let Goal::Hedge { cash, .. } = &mut tape.goal {
+        *cash = Money::dollars(if higher_cash { 5990 } else { 5920 });
+    }
+    board.objective = "Choose the best average that meets today's goals.";
     let base = tape.cards.clone();
     // Vary the disclosed risk as well as the path. Every low supports the $162 cover.
     let low = 158 + (state % 3) as i32;
