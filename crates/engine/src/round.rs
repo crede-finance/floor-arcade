@@ -41,7 +41,7 @@ impl Receipt {
                 replay,
                 swaps,
                 best,
-            } => replay.cost() == best.cost && swaps == &best.swaps,
+            } => replay.scoring_cost == best.cost && swaps == &best.swaps,
             Self::Decision(report) => report.efficient,
         }
     }

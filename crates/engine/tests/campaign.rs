@@ -115,7 +115,7 @@ fn changing_strike_changes_the_sale_line_for_equal_proceeds() {
 }
 
 #[test]
-fn the_bell_changes_the_winning_cost_and_best_strike() {
+fn the_bell_changes_receipts_but_never_the_best_plan() {
     for level in [Level::Futures, Level::Bell] {
         let best = |seed| {
             tape(level, seed)
@@ -123,8 +123,12 @@ fn the_bell_changes_the_winning_cost_and_best_strike() {
                 .min_by_key(|s| s.efficiency)
                 .unwrap()
         };
-        assert_ne!(best(0).offer, best(1).offer);
-        assert_ne!(best(0).efficiency.cost, best(1).efficiency.cost);
+        assert_eq!(best(0), best(1));
+        let offer = 2;
+        assert_eq!(best(0).offer, offer);
+        let cost = |seed| tape(level, seed).play(offer, &[]).unwrap().cost().micros();
+        assert_ne!(cost(0), cost(1));
+        assert_eq!(best(0).efficiency.cost.micros(), (cost(0) + cost(1)) / 2);
     }
 }
 
@@ -260,7 +264,9 @@ fn practice_and_near_misses_explain_the_actual_threshold() {
     let preview = week.play(0, &[]).unwrap();
     assert_eq!(
         preview.miss.as_deref(),
-        Some("D1 low $158 missed $157.54 by $0.46.")
+        Some(
+            "No sale. Day 1 dipped to $158, $0.46 above the sale line. Make that day start lower."
+        )
     );
     assert!(week.play(0, &[Swap { a: 1, b: 1 }]).is_none());
     assert!(week.play(1, &[]).is_none());

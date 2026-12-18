@@ -1,4 +1,4 @@
-use crate::{DAYS, Loan, Money, Sizing};
+use crate::{Loan, Money, Sizing, usd};
 
 pub const OPEN_PRICE: i32 = 180;
 
@@ -72,6 +72,8 @@ pub struct Replay {
     pub candles: Vec<Candle>,
     pub loan: Loan,
     pub price: i32,
+    /// Equal-weight cost across the advertised bells, or actual cost for a fixed close.
+    pub scoring_cost: Money,
     pub sale: Option<usize>,
     pub miss: Option<String>,
 }
@@ -89,6 +91,11 @@ impl Replay {
                 .expect("a replay has at least one candle")
                 .0
         })
+    }
+
+    pub fn gap(&self) -> Money {
+        let n = self.candles[self.critical_day()].clearance();
+        if n < Money::ZERO { Money::ZERO - n } else { n }
     }
 
     pub fn margin_interest(&self) -> Money {
@@ -210,6 +217,9 @@ impl Tape {
             candles,
             loan,
             price,
+            scoring_cost: self
+                .average(loan)
+                .unwrap_or_else(|| loan.financing_cost(price)),
             sale,
             miss: None,
         };
@@ -222,63 +232,105 @@ impl Tape {
         if !loan.eligible() {
             return Some("Repayment exceeds the buffered limit.".into());
         }
+        if let Some(reason) = self.offer_miss(loan) {
+            return Some(reason);
+        }
         match (self.goal, r.sale) {
             (Goal::Bounce, None) => {
                 let i = r.critical_day();
                 let c = r.candles[i];
                 return Some(format!(
-                    "D{} low ${} missed {} by {}.",
+                    "No sale. Day {} dipped to ${}, {} above the sale line. Make that day start lower.",
                     i + 1,
                     c.low,
-                    c.line,
-                    c.clearance()
+                    usd(c.clearance())
                 ));
             }
             (Goal::Bounce, Some(i)) if Money::dollars(r.candles[i].close) <= r.candles[i].line => {
-                return Some(format!("D{} sold but closed below the sale line.", i + 1));
+                return Some(format!(
+                    "Day {} sold, but the price did not recover that day. Pick a day that ends above the line.",
+                    i + 1
+                ));
             }
             (Goal::Bounce, Some(_)) | (_, None) => {}
             (_, Some(i)) => {
-                return Some(format!(
-                    "D{} low ${} triggered a sale at {}.",
+                let c = r.candles[i];
+                let detail = format!(
+                    "Day {} dipped to ${} and touched the {} sale line.",
                     i + 1,
-                    r.candles[i].low,
-                    r.candles[i].line
-                ));
+                    c.low,
+                    usd(c.line)
+                );
+                return Some(if self.loans.len() > 1 {
+                    format!("Step 2. {detail} Try another swap.")
+                } else {
+                    format!("{detail} The ordinary loan sold your tokens.")
+                });
             }
         }
         let paid = loan.payout(r.price);
         match self.goal {
-            Goal::Practice | Goal::Bounce | Goal::Hold => None,
-            Goal::Cover { minimum } => {
-                (paid < minimum).then(|| format!("Put paid {paid}. You needed at least {minimum}."))
-            }
+            Goal::Practice | Goal::Bounce | Goal::Hold | Goal::Hedge { .. } => None,
+            Goal::Cover { minimum } => (paid < minimum).then(|| {
+                format!(
+                    "Step 1. The put paid {}. You needed at least {}. Choose another put.",
+                    usd(paid),
+                    usd(minimum)
+                )
+            }),
             Goal::UnderwaterPremium => {
                 if paid == Money::ZERO {
-                    Some("The put expired unused. You needed a payout.".into())
+                    Some("Step 1. The put paid nothing. Choose a higher put strike.".into())
                 } else if paid >= loan.premium {
-                    Some("That payout covered the entire premium.".into())
+                    Some("Step 1. The put paid at least as much as it cost. This goal needs a smaller payment.".into())
                 } else {
                     None
                 }
             }
-            Goal::Hedge { cash, protection } => {
-                let Finish::Bell { low, .. } = self.finish else {
-                    return Some("Missing final print.".into());
-                };
-                if loan.cash() < cash {
-                    Some(format!("Cash today fell short by {}.", cash - loan.cash()))
-                } else if Money::dollars(low) <= loan.sale_line(DAYS) {
-                    Some("The low ending would trigger a sale.".into())
-                } else if loan.payout(low) < protection {
-                    Some(format!(
-                        "At ${low} your put paid {}. Need {protection}.",
-                        loan.payout(low)
-                    ))
-                } else {
-                    None
-                }
-            }
+        }
+    }
+
+    /// Only show constraints that distinguish at least two public offers.
+    pub fn limits(&self) -> (Option<Money>, Option<Money>) {
+        let (Goal::Hedge { cash, protection }, Some(Outlook::Bell { low, .. })) =
+            (self.goal, self.outlook())
+        else {
+            return (None, None);
+        };
+        let matters =
+            |f: &dyn Fn(&Loan) -> bool| self.loans.iter().any(f) && !self.loans.iter().all(f);
+        (
+            matters(&|l| l.cash() < cash).then_some(cash),
+            matters(&|l| l.payout(low) < protection).then_some(protection),
+        )
+    }
+    pub fn average(&self, l: Loan) -> Option<Money> {
+        let Outlook::Bell { low, high } = self.outlook()? else {
+            return None;
+        };
+        Some((l.financing_cost(low) + l.financing_cost(high)).ratio(1, 2))
+    }
+    pub fn offer_miss(&self, l: Loan) -> Option<String> {
+        let (Goal::Hedge { cash, protection }, Some(Outlook::Bell { low, .. })) =
+            (self.goal, self.outlook())
+        else {
+            return None;
+        };
+        if l.cash() < cash {
+            Some(format!(
+                "You need {} today. {} missing. Pick a cheaper put.",
+                usd(cash),
+                usd(cash - l.cash())
+            ))
+        } else if l.payout(low) < protection {
+            Some(format!(
+                "At ${low} the ${} put pays {}. Need {}. Pick a higher put.",
+                l.strike,
+                usd(l.payout(low)),
+                usd(protection)
+            ))
+        } else {
+            None
         }
     }
 
@@ -286,28 +338,30 @@ impl Tape {
         (0..self.cards.len()).flat_map(|a| (a + 1..self.cards.len()).map(move |b| Swap { a, b }))
     }
 
-    /// The solver submits the same orders as a player. Only the realized bell sets cost.
+    /// The solver submits the same orders as a player.
     pub fn solutions(&self) -> impl Iterator<Item = Solution> {
-        (0..self.loans.len()).flat_map(move |offer| {
-            self.pairs().flat_map(move |first| {
-                let extras = self.pairs().filter(move |_| self.max_swaps == 2).map(Some);
-                std::iter::once(None)
-                    .chain(extras)
-                    .filter_map(move |second| {
-                        let plan = [first, second.unwrap_or(first)];
-                        let swaps = if second.is_some() { 2 } else { 1 };
-                        let r = self.play(offer, &plan[..swaps])?;
-                        r.miss.is_none().then_some(Solution {
-                            offer,
-                            first,
-                            second,
-                            efficiency: Efficiency {
-                                cost: r.cost(),
-                                swaps,
-                            },
-                        })
+        (0..self.loans.len()).flat_map(move |offer| self.plans(offer, self.max_swaps))
+    }
+
+    pub(crate) fn plans(&self, offer: usize, limit: usize) -> impl Iterator<Item = Solution> {
+        self.pairs().flat_map(move |first| {
+            let extras = self.pairs().take_while(move |_| limit == 2).map(Some);
+            std::iter::once(None)
+                .chain(extras)
+                .filter_map(move |second| {
+                    let plan = [first, second.unwrap_or(first)];
+                    let swaps = if second.is_some() { 2 } else { 1 };
+                    let r = self.play(offer, &plan[..swaps])?;
+                    r.miss.is_none().then_some(Solution {
+                        offer,
+                        first,
+                        second,
+                        efficiency: Efficiency {
+                            cost: r.scoring_cost,
+                            swaps,
+                        },
                     })
-            })
+                })
         })
     }
 
