@@ -1,8 +1,9 @@
 use floor_engine::{
     Money,
     last_bid::{
+        BRIDGE_MINUTES,
         Bid::{self, High, Low, Pass},
-        CASH, Exit, LOT, LateRecovery, MARGIN, SHIFTS, Shift,
+        C_BID_MINUTE, C_HEAD_START_MINUTES, CASH, Exit, LOT, LateRecovery, MARGIN, SHIFTS, Shift,
         practice::{Route, five},
     },
 };
@@ -33,6 +34,8 @@ fn archived_quotes_charge_for_shared_liquidity_once() {
 fn promises_are_reserved_before_rivals_or_prices_are_known() {
     assert_eq!(Low.reserve(), Money::cents(59_375));
     assert_eq!(High.reserve() + Low.reserve(), CASH);
+    assert_eq!(High.shortfall_with(Low), None);
+    assert_eq!(High.shortfall_with(High), Some(Money::cents(1250)));
     assert_eq!(Shift::Double.lock([High, High]), Err(Money::cents(1250)));
     let fills = Shift::Double.lock([Low, Low]).unwrap();
     let [a, b] = fills.lots();
@@ -52,17 +55,37 @@ fn promises_are_reserved_before_rivals_or_prices_are_known() {
 }
 
 #[test]
-fn the_bridge_never_finances_the_next_purchase() {
+fn lot_c_reaches_94_percent_halfway_through_the_one_hour_bridge() {
+    assert_eq!(BRIDGE_MINUTES, 60);
+    assert_eq!(C_BID_MINUTE, 30);
+    assert_eq!(C_HEAD_START_MINUTES + C_BID_MINUTE, 72);
     let fills = Shift::Double.lock([High, Low]).unwrap();
     assert_eq!(fills.paid(), Money::dollars(1152));
     let local = fills.route(Exit::Local).unwrap();
     assert_eq!(local.local(), Money::dollars(1130));
+    assert_eq!(local.local_split(), Some([594, 536].map(Money::dollars)));
     let open = fills.route(Exit::Bridge).unwrap();
+    assert_eq!(open.local_split(), None);
+    let bought = open.finish(true).unwrap();
+    assert_eq!(bought.sale_parts(), [594, 525, 579].map(Money::dollars));
+    assert_eq!(bought.sales(), Money::dollars(1698));
+    assert_eq!(bought.purchases(), Money::dollars(1716));
+    assert_eq!(
+        open.finish(false).unwrap().improvement(false),
+        Some(floor_engine::last_bid::Improvement::BuyC(Money::dollars(
+            15
+        )))
+    );
     let hedged = fills.route(Exit::Hedged).unwrap();
     assert_eq!(open.local(), Money::dollars(594));
+    assert_eq!(open.late().ask, Money::dollars(564));
     assert_eq!(hedged.free(), open.free() - MARGIN);
     assert_eq!(hedged.free(), Money::dollars(542));
     assert_eq!(hedged.finish(true).unwrap_err(), Money::dollars(22));
+    assert!(!matches!(
+        hedged.finish(false).unwrap().improvement(true),
+        Some(floor_engine::last_bid::Improvement::BuyC(_))
+    ));
     assert_eq!(
         hedged.delivery().unwrap().map(|d| d.hedge),
         [65, -50].map(Money::dollars)
@@ -89,6 +112,9 @@ fn late_cash_reduces_the_vault_claim_only_after_a_sale() {
     assert!(lot.loan.eligible());
     assert_eq!(lot.loan.due(), Money::dollars(570));
     assert_eq!(lot.ask, Money::dollars(564));
+    assert_eq!(lot.shortfall(lot.ask), None);
+    let micro = Money::from_micros(1);
+    assert_eq!(lot.shortfall(lot.ask - micro), Some(micro));
     let pass = position.finish(false).unwrap();
     let buy = position.finish(true).unwrap();
     assert_eq!(pass.recovery, LateRecovery::Listed);
@@ -142,12 +168,25 @@ fn exhaustive_solver_checks_both_endings_and_unique_best_routes() {
                     let Some(position) = fills.route(exit) else {
                         continue;
                     };
+                    let margin = if exit == Exit::Hedged {
+                        MARGIN
+                    } else {
+                        Money::ZERO
+                    };
+                    assert_eq!(
+                        position.free(),
+                        CASH - fills.paid() + position.local() - margin
+                    );
                     for buy in [false, true] {
                         let Ok(receipt) = position.finish(buy) else {
                             assert!(buy && position.free() < position.late().ask);
                             continue;
                         };
                         assert_eq!(receipt.score(), *receipt.profit.iter().min().unwrap());
+                        assert_eq!(
+                            receipt.sales() - receipt.purchases() - fills.fees(),
+                            receipt.score()
+                        );
                         assert_eq!(
                             receipt.cleared(),
                             receipt.profit.iter().all(|n| *n >= shift.target())

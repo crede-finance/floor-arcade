@@ -19,7 +19,7 @@ impl Panel {
             a.line(Dim, "   Lot   Rival range      Your bid   Reserve");
             for (i, bid) in bids.into_iter().enumerate() {
                 let label = ["A", "B"][i];
-                let range = shift.indications()[i];
+                let range = shift.indications(0)[i];
                 let reserve = usd(bid.reserve());
                 a.choice(
                     active == i,
@@ -67,7 +67,7 @@ impl Panel {
             );
         });
         self.blank();
-        self.para(Heading, shift.outlook());
+        self.para(Heading, &shift.outlook(0));
         "↑↓ lot   ←→ or 1-3 bid   Enter lock both".into()
     }
 

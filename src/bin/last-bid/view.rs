@@ -165,7 +165,7 @@ impl Panel {
                 let shift = SHIFTS[app.menu - 1];
                 preview.pair("Opening cash", Bright, usd(CASH));
                 preview.pair("Target in both endings", Win, usd(shift.target()));
-                preview.para(Body, shift.outlook());
+                preview.para(Body, &shift.outlook(0));
             }
         });
         self.gap();
