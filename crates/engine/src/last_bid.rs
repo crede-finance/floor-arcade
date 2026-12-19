@@ -14,6 +14,7 @@
 //! assert_eq!(position.finish(true).unwrap_err().to_string(), "$22");
 //! assert_eq!(position.finish(false).unwrap().score().to_string(), "$30");
 //! ```
+mod market;
 pub mod practice;
 
 use crate::{
@@ -83,6 +84,9 @@ impl Shift {
     }
 
     pub fn indications(self, code: u16) -> [&'static str; 2] {
+        if code != 0 {
+            return market::generate(self, code).1;
+        }
         match self {
             Self::Double => ["Busy   96-98%", "Quiet  91-94%"],
             _ => ["Quiet  91-94%", "Busy   96-98%"],
@@ -90,6 +94,9 @@ impl Shift {
     }
 
     pub fn outlook(self, code: u16) -> String {
+        if code != 0 {
+            return self.tape(code).forecast();
+        }
         match self {
             Self::Double => "Another buyer may want five while the bridge is busy.",
             Self::Thin => "Local depth is thin. The last exit looks weak.",
@@ -99,6 +106,9 @@ impl Shift {
     }
 
     fn tape(self, code: u16) -> Tape {
+        if code != 0 {
+            return market::generate(self, code).0;
+        }
         match self {
             Self::Double => Tape {
                 settlement: 120,

@@ -212,3 +212,161 @@ fn exhaustive_solver_checks_both_endings_and_unique_best_routes() {
         }
     }
 }
+
+/// Score openings by activity, not by screen position. Give every opening
+/// the best continuation, even when comparing it against a simple policy.
+#[test]
+fn generated_markets_reward_different_bids_and_preserving_cash() {
+    use std::collections::HashMap;
+    let openings = [
+        [Pass, Pass],
+        [Pass, Low],
+        [Pass, High],
+        [Low, Pass],
+        [Low, Low],
+        [Low, High],
+        [High, Pass],
+        [High, Low],
+    ];
+    for shift in SHIFTS {
+        let mut forced = [0; 3];
+        let mut clear_counts = [0; 8];
+        let mut head_to_head = [[0i32; 8]; 8];
+        let mut cash_required = 0;
+        let mut common = HashMap::new();
+        let mut exit_wins = [0; 3];
+        let mut risks = [[false; 2]; 2];
+        let mut risky_discount = [0; 2];
+        for code in 1..=9999 {
+            let ranges = shift.indications(code);
+            let busy = usize::from(ranges[1].starts_with("Busy"));
+            let mut scores = [Money::ZERO; 8];
+            let mut inventory = 0;
+            let mut greedy_clear = false;
+            let mut winners = 0u8;
+            for (i, mut bids) in openings.into_iter().enumerate() {
+                bids.swap(0, busy);
+                let f = shift.lock_market(code, bids).unwrap();
+                if openings[i] == [High, Low] {
+                    let lots = f.lots();
+                    risks[0][usize::from(lots[busy].ours)] = true;
+                    risks[1][usize::from(lots[1 - busy].ours)] = true;
+                    for (range, lot) in ranges.into_iter().zip(lots) {
+                        let (min, max) = range
+                            .split_whitespace()
+                            .last()
+                            .unwrap()
+                            .trim_end_matches('%')
+                            .split_once('-')
+                            .unwrap();
+                        assert!(
+                            (min.parse::<i32>().unwrap()..=max.parse().unwrap())
+                                .contains(&lot.rival)
+                        );
+                    }
+                }
+                let mut best = Money::from_micros(i64::MIN);
+                // Break immediate ties in the greedy player's favor.
+                let mut greedy = None;
+                for (j, exit) in Exit::ALL.into_iter().enumerate() {
+                    let Some(p) = f.route(exit) else { continue };
+                    let reconcile = |r: floor_engine::last_bid::Receipt| {
+                        assert_eq!(r.sales() - r.purchases() - f.fees(), r.score());
+                        r.score()
+                    };
+                    let base = reconcile(p.finish(false).unwrap());
+                    let score = p.finish(true).map_or(base, |r| base.max(reconcile(r)));
+                    best = best.max(score);
+                    greedy = greedy.max(Some((base, score)));
+                    if score >= shift.target() && f.tokens() > 0 {
+                        exit_wins[j] += 1;
+                    }
+                }
+                greedy_clear |= greedy.unwrap().1 >= shift.target();
+                scores[i] = best;
+                if best >= shift.target() {
+                    inventory |= 1 << (f.tokens() / LOT);
+                    winners |= 1 << i;
+                    clear_counts[i] += 1;
+                }
+            }
+            assert_ne!(winners, 0, "{shift:?} #{code}");
+            // When a guaranteed 97% fill can clear, there should still be
+            // markets where bidding 95% risks the clear for a better score.
+            let [_, discounted, certain, ..] = scores;
+            if ranges[1 - busy].contains("94-96%") && certain >= shift.target() {
+                if discounted < shift.target() {
+                    risky_discount[0] += 1;
+                } else if discounted > certain {
+                    risky_discount[1] += 1;
+                }
+            }
+            if let Some(i) = [1, 2, 4].iter().position(|&mask| mask == inventory) {
+                forced[i] += 1;
+            }
+            cash_required += usize::from(!greedy_clear);
+            // Two identical briefings must admit a common winning opening.
+            let shared = common
+                .entry((ranges, shift.outlook(code)))
+                .or_insert(u8::MAX);
+            *shared &= winners;
+            assert_ne!(
+                *shared, 0,
+                "indistinguishable openings on {shift:?} #{code}"
+            );
+            for (i, &left) in scores.iter().enumerate() {
+                for (j, &right) in scores.iter().enumerate() {
+                    head_to_head[i][j] += left.cmp(&right) as i32;
+                }
+            }
+        }
+        println!(
+            "{shift:?}: required 0/1/2 lots {forced:?}, cash required {cash_required}, clears {clear_counts:?}"
+        );
+        assert!(forced.into_iter().all(|n| n >= 1000));
+        assert!(cash_required >= 1000);
+        assert!(exit_wins.into_iter().all(|n| n >= 1000));
+        assert_eq!(risks, [[true; 2]; 2]);
+        assert!(risky_discount.into_iter().all(|n| n >= 300));
+        assert!(clear_counts.into_iter().all(|n| n < 7500));
+        for (opening, row) in openings.into_iter().zip(head_to_head) {
+            assert!(
+                row.into_iter().any(|margin| margin < 0),
+                "{shift:?} {opening:?} unbeaten"
+            );
+        }
+    }
+}
+
+#[test]
+fn third_hints_play_all_fixed_rounds_and_numbered_markets() {
+    use floor_engine::last_bid::practice::Route;
+    assert_eq!(Route::suggested(), Route::Split);
+    assert!(!Route::Split.buy_extra() && !Route::ViaHype.buy_extra());
+    for s in SHIFTS {
+        for code in 0..=9999 {
+            let bids = s.suggest_bids(code, false);
+            let f = s.lock_market(code, bids).unwrap();
+            let p = f.route(f.best_sale(false).0).unwrap();
+            let r = p.finish(p.buy_next()).unwrap();
+            assert!(r.cleared(), "{s:?} {code}");
+            assert_eq!(r.sales() - r.purchases() - f.fees(), r.score());
+            if code == 0 {
+                let expected = [
+                    ([Bid::Pass, Bid::Low], Exit::Local, true, 38),
+                    ([Bid::Low, Bid::High], Exit::Hedged, false, 37),
+                    ([Bid::Low, Bid::High], Exit::Bridge, true, 53),
+                ][s.number() - 1];
+                assert_eq!(
+                    (bids, p.exit(), p.buy_next(), r.score()),
+                    (
+                        expected.0,
+                        expected.1,
+                        expected.2,
+                        Money::dollars(expected.3)
+                    )
+                );
+            }
+        }
+    }
+}
