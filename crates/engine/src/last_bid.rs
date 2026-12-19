@@ -14,6 +14,7 @@
 //! assert_eq!(position.finish(true).unwrap_err().to_string(), "$22");
 //! assert_eq!(position.finish(false).unwrap().score().to_string(), "$30");
 //! ```
+pub mod hypercore;
 mod market;
 pub mod practice;
 
@@ -31,7 +32,7 @@ pub const HEDGE_COST: Money = Money::dollars(5);
 pub const SHIFTS: [Shift; 3] = [Shift::Double, Shift::Thin, Shift::Crossing];
 
 /// A and B default at minute zero, when the one-hour bridge leaves.
-pub const BRIDGE_MINUTES: u16 = 60;
+pub const BRIDGE_MINUTES: u16 = hypercore::HOUR;
 /// The desk gets one chance to buy C while proceeds and margin are locked.
 pub const C_BID_MINUTE: u16 = 30;
 /// C's Dutch auction was already running when A and B defaulted.
