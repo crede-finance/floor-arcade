@@ -1,16 +1,10 @@
 //! An eight-bar menu loop in C major, 96 BPM. Each step is an eighth note.
-use std::{
-    f32::consts::TAU,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-};
+use std::f32::consts::TAU;
 
 pub(super) const RATE: usize = 48_000;
-const STEP: usize = RATE * 60 / 96 / 2;
-const BAR: usize = STEP * 8;
-const RELEASE: usize = RATE / 12;
+pub(super) const STEP: usize = RATE * 60 / 96 / 2;
+pub(super) const BAR: usize = STEP * 8;
+const ECHO: usize = STEP * 3 / 2;
 
 struct Bar {
     bass: [u8; 2],
@@ -62,20 +56,22 @@ const SONG: [Bar; 8] = [
     },
 ];
 
+pub(super) fn harmony(index: usize) -> (u8, [u8; 4]) {
+    (SONG[index].bass[0], SONG[index].chord)
+}
+
 pub(super) struct Score {
     frame: usize,
-    tail: usize,
-    playing: Arc<AtomicBool>,
     frequencies: [f32; 128],
+    delay: Vec<f32>,
 }
 
 impl Score {
-    pub(super) fn new(playing: Arc<AtomicBool>) -> Self {
+    pub(super) fn new() -> Self {
         Self {
             frame: 0,
-            tail: RELEASE,
-            playing,
             frequencies: std::array::from_fn(|m| 440. * 2f32.powf((m as f32 - 69.) / 12.)),
+            delay: vec![0.; ECHO],
         }
     }
 
@@ -116,6 +112,16 @@ impl Score {
             self.note(bar.tune[step], age, duration, Voice::Lead)
         }
     }
+
+    fn echo(&self) -> f32 {
+        // The intro echoes the previous loop's final notes. Once the delay
+        // is full, reuse the exact melody samples we have already played.
+        if self.frame < ECHO {
+            self.melody(SONG.len() * BAR + self.frame - ECHO)
+        } else {
+            self.delay[self.frame % ECHO]
+        }
+    }
 }
 
 enum Voice {
@@ -127,9 +133,6 @@ enum Voice {
 impl Iterator for Score {
     type Item = f32;
     fn next(&mut self) -> Option<f32> {
-        if !self.playing.load(Ordering::Relaxed) {
-            self.tail = self.tail.checked_sub(1)?;
-        }
         let total = SONG.len() * BAR;
         let i = self.frame;
         let bar = &SONG[i / BAR];
@@ -137,19 +140,32 @@ impl Iterator for Score {
         let arpeggio = [0, 2, 1, 3, 2, 1, 3, 1];
         let bass = self.note(bar.bass[step / 4], i % (4 * STEP), 4 * STEP, Voice::Bass);
         let keys = self.note(bar.chord[arpeggio[step]], i % STEP, STEP, Voice::Keys);
-        let echo = self.melody((i + total - STEP * 3 / 2) % total);
+        let echo = self.echo();
+        let melody = self.melody(i);
+        self.delay[i % ECHO] = melody;
         self.frame = (i + 1) % total;
-        Some((bass + keys + self.melody(i) + echo * 0.17) * self.tail as f32 / RELEASE as f32)
+        Some(bass + keys + melody + echo * 0.17)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
-    fn loop_repeats_cleanly_and_stops_with_a_short_fade() {
-        let playing = Arc::new(AtomicBool::new(true));
-        let mut score = Score::new(playing.clone());
+    fn delayed_melody_matches_the_circular_score_across_the_loop() {
+        let mut score = Score::new();
+        let total = SONG.len() * BAR;
+        for i in 0..total + 2 * ECHO {
+            let expected = score.melody((i + total - ECHO) % total);
+            assert_eq!(score.echo().to_bits(), expected.to_bits(), "frame {i}");
+            score.next().unwrap();
+        }
+    }
+
+    #[test]
+    fn menu_loop_repeats_cleanly() {
+        let mut score = Score::new();
         let samples: Vec<_> = score.by_ref().take(BAR * SONG.len()).collect();
         assert!(samples.iter().all(|s| s.is_finite() && s.abs() < 0.12));
         assert!(samples.iter().any(|s| s.abs() > 0.03));
@@ -158,9 +174,5 @@ mod tests {
             &samples[..1000],
             score.by_ref().take(1000).collect::<Vec<_>>()
         );
-        playing.store(false, Ordering::Relaxed);
-        let fade: Vec<_> = score.take(RELEASE + 1).collect();
-        assert_eq!(fade.len(), RELEASE);
-        assert_eq!(fade.last(), Some(&0.));
     }
 }

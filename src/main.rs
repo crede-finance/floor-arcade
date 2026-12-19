@@ -151,7 +151,7 @@ fn run(args: Args, session: Terminal) -> io::Result<()> {
                 output.demo = view::Demo::default();
             }
             let mut frame = Vec::new();
-            sound.menu(app.menu_music());
+            sound.track(app.menu_music().then_some(floor_arcade::sound::Track::Menu));
             app.scroll = view::draw(&mut frame, &app, &sound, output, w, h)?;
             let mut out = io::stdout().lock();
             out.write_all(&frame)?;

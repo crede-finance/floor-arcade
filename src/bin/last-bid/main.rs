@@ -90,7 +90,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         if redraw {
             let (cols, rows) = terminal::size()?;
             visible = display::fits(cols, rows);
-            sound.menu(app.menu_music());
+            sound.track(app.menu_music().then_some(floor_arcade::sound::Track::Menu));
             let display = Display {
                 theme: app.theme,
                 ascii: args.ascii,

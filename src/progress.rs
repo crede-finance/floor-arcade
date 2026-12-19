@@ -1,5 +1,5 @@
 use crate::theme::Theme;
-use floor_arcade::storage;
+use floor_arcade::{sound::Music, storage};
 use serde::{Deserialize, Serialize};
 #[cfg(test)]
 use std::fs;
@@ -9,14 +9,17 @@ use std::{
 };
 
 #[derive(Default, Debug, Serialize, Deserialize, PartialEq, Eq, Clone)]
-// Older saves may omit fields. An unrelated --save file, including a
+// Older saves may omit fields. An unrelated file, including a
 // Last Bid profile, must never be treated as an empty Wick Shift campaign.
 #[serde(default, deny_unknown_fields)]
 pub struct Progress {
+    pub practiced: bool,
     pub campaign: [u8; 12],
     pub daily: std::collections::BTreeMap<String, u8>,
+    pub runs: std::collections::BTreeMap<String, (u16, usize)>,
     pub muted: bool,
-    pub music_off: bool,
+    #[serde(alias = "music_off", deserialize_with = "Music::read")]
+    pub music: Music,
     pub theme: Theme,
 }
 
@@ -34,6 +37,12 @@ impl Progress {
             .any(|&s| s > 3)
         {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid stars"));
+        }
+        if profile.runs.values().any(|&(_, hints)| hints > 3) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid hint count",
+            ));
         }
         Ok(profile)
     }
@@ -62,7 +71,7 @@ mod tests {
         p.daily.insert("2026-12-15".into(), 2);
         p.save(&path)?;
         p.muted = true;
-        p.music_off = true;
+        p.music = Music::Off;
         p.theme = Theme::Cga;
         p.save(&path)?;
         assert_eq!(Progress::load(&path)?, p);
@@ -85,6 +94,14 @@ mod migration {
         assert_eq!(profile.total(), 6);
         assert!(profile.muted);
         assert_eq!(profile.theme, Theme::Amber);
-        assert!(!profile.music_off);
+        assert_eq!(profile.music, Music::All);
+        for (old, mode) in [(true, Music::Off), (false, Music::All)] {
+            let profile: Progress = serde_json::from_value(
+                serde_json::json!({"music_off":old,"daily":{"2026-12-15":3}}),
+            )
+            .unwrap();
+            assert_eq!(profile.music, mode);
+            assert_eq!(profile.daily["2026-12-15"], 3);
+        }
     }
 }

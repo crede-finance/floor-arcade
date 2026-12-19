@@ -84,7 +84,7 @@ impl App {
             round: Round::new(Level::Practice.board(0)),
             daily: false,
             muted: mute || progress.muted,
-            music: !progress.music_off,
+            music: progress.music != floor_arcade::sound::Music::Off,
             theme: Some(progress.theme),
             progress,
             warning: None,
@@ -239,7 +239,11 @@ impl App {
                 }
                 Char('j') => {
                     self.music = !self.music;
-                    self.progress.music_off = !self.music;
+                    self.progress.music = if self.music {
+                        floor_arcade::sound::Music::All
+                    } else {
+                        floor_arcade::sound::Music::Off
+                    };
                     return Effect::None;
                 }
                 _ => {}

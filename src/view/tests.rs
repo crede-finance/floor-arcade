@@ -253,7 +253,9 @@ fn music_tracks_only_the_menu_and_never_overrides_master_mute() {
     let mut app = App::new(date!(2026 - 12 - 15), Progress::default(), false);
     assert!(app.menu_music());
     app.input(Char('j'));
-    assert!(!app.menu_music() && app.progress.music_off && !app.muted);
+    assert!(
+        !app.menu_music() && app.progress.music == floor_arcade::sound::Music::Off && !app.muted
+    );
     app.input(Char('s'));
     app.input(Char('j'));
     assert!(!app.menu_music() && app.muted && app.music);
