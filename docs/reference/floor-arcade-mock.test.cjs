@@ -31,9 +31,26 @@ function arcade(seed = 0xe5aa, saved = {}) {
     press(...keys) { for (const key of keys) events.keydown({ key, target: {}, preventDefault() {} }); },
     advance(n) { for (let i = 0; i < n; i++) tick(); },
     screen() { return elements.scr.innerHTML.replace(/<[^>]+>/g, '').replaceAll('&lt;', '<'); },
-    card() { return elements.card.textContent; }
+    card() { return elements.card.textContent; },
+    assignment() { return elements.who.textContent + ' ' + elements.goal.textContent; }
   };
 }
+
+test('the menu announces each role change before play and keeps the role during a round', () => {
+  const game = arcade();
+  assert.match(game.assignment(), /^You are the borrower\..*Press Enter/);
+  game.press('ArrowUp');
+  assert.match(game.assignment(), /^You are the borrower\..*most cash/);
+  game.press('ArrowUp');
+  assert.match(game.assignment(), /^Now switch sides\. You are the dealer\./);
+  assert.match(game.screen(), /GAVEL DEALER/);
+  game.press('Enter');
+  assert.match(game.assignment(), /dealer\..*whole lot/);
+  game.press('Escape', 'ArrowUp', 'Enter');
+  assert.match(game.assignment(), /^Now switch sides\. You are the lender\./);
+  game.press('Escape', 'ArrowDown', 'ArrowDown');
+  assert.match(game.assignment(), /^Now switch sides\. You are the borrower\./);
+});
 
 test('old margin best is retired without erasing the other browser records', () => {
   const best = { hold: 0.99, desk: 400 };
@@ -56,12 +73,12 @@ test('BOOK follows the lightpaper from quote to principal loss and missed intere
   press('Enter');
   const sale = screen();
   assert.match(sale, /minute 25 of 55/);
-  assert.match(sale, /expiry \$60\.00 · strike \$90\.00/);
+  assert.match(sale, /expiry \$60\.00 · put strike \$90\.00/);
   assert.match(sale, /put payoff +\$3,000\.00/);
   assert.match(sale, /lot sale +\$4,800\.00/);
   assert.match(sale, /100 x \$48\.00/);
-  assert.match(sale, /vault gets \$7,800\.00/);
-  assert.match(sale, /principal lost +\$700\.00/);
+  assert.match(sale, /lender gets \$7,800\.00/);
+  assert.match(sale, /loan loss +\$700\.00/);
   assert.match(sale, /missed interest +\$16\.30/);
   press('Enter', 'Enter', 'Enter', 'Enter');
   assert.match(card(), /cash \$29,300\.00 · outstanding \$0\.00/);
@@ -131,12 +148,12 @@ test('GAVEL shows a full put on the selloff and separates sale from late payment
   press('Enter', 'Enter', ' ');
   assert.match(screen(), /put \$2,500\.00/);
   press('Enter', 'Enter');
-  assert.match(screen(), /reference \$162\.00 \(strike\)/);
+  assert.match(screen(), /reference \$162\.00 \(put strike\)/);
   advance(100);
   press(' ');
   assert.match(screen(), /put still pending at resolution/);
-  assert.match(screen(), /\+36h put · vault \$1,665\.00 · borrower \$535\.00/);
-  assert.match(screen(), /final · vault paid in full/);
+  assert.match(screen(), /\+36h put · lender \$1,665\.00 · borrower \$535\.00/);
+  assert.match(screen(), /final · lender paid in full/);
 });
 
 test('BOOK credits only funded loans, and only credits late cash once it arrives', () => {
@@ -146,10 +163,10 @@ test('BOOK credits only funded loans, and only credits late cash once it arrives
   assert.match(screen(), /idle \$23,217\.26 · lent \$6,800/);
   press('Enter', 'Enter', 'Enter');
   assert.match(screen(), /idle \$28,629\.86 · lent \$0/);
-  assert.match(screen(), /principal lost +\$1,387\.40/);
+  assert.match(screen(), /loan loss +\$1,387\.40/);
   press('Enter');
-  assert.match(screen(), /Vault \+\$1,400\.44 · borrower \+\$219\.56/);
-  assert.match(screen(), /vault paid in full/);
+  assert.match(screen(), /Lender \+\$1,400\.44 · borrower \+\$219\.56/);
+  assert.match(screen(), /lender paid in full/);
   press('Enter');
   assert.match(card(), /cash \$30,030\.30 · outstanding \$0\.00/);
 });
@@ -159,14 +176,14 @@ test('HOLD shows a sale at the line, keeps the due fixed and reproduces the READ
   press('Enter', 'ArrowDown', 'Enter');
   assert.match(screen(), /wire \$6,265\.46 · fixed due \$6,312\.08/);
   advance(33);
-  assert.match(screen(), /Low \$99\.00 · sold at \$157\.62 · candle close \$158\.29/);
+  assert.match(screen(), /Lowest price \$99\.00 · sold at \$157\.62 · candle close \$158\.29/);
   assert.doesNotMatch(screen(), /SPACE|put owes|FLOOR ENGAGED/);
   press(' ');
   advance(48);
   assert.match(screen(), /fixed due \$6,312\.08/);
   advance(3);
   assert.match(screen(), /repaid \$6,312\.08 · put \$0\.00/);
-  assert.match(card(), /week W-90-7-e5aa · no margin paydowns/);
+  assert.match(card(), /week W-90-7-e5aa · no early payments/);
   assert.ok(readme.includes(card()));
   press('Escape');
   assert.match(screen(), /your best: \+18\.3% on Floor/);
@@ -176,13 +193,13 @@ test('HOLD checks the payoff at expiry and accounts for both early repayments', 
   const { press, advance, screen, card } = arcade(1);
   press('Enter', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'Enter', ' ', ' ', ' ');
   assert.match(screen(), /debt \$4,800\.00/);
-  assert.match(screen(), /cash reserve \$0/);
+  assert.match(screen(), /cash set aside \$0/);
   assert.doesNotMatch(screen(), /SPACE/);
   advance(81);
-  assert.match(screen(), /Below the strike/);
+  assert.match(screen(), /Below the put strike/);
   assert.doesNotMatch(screen(), /put owes|put paid/);
   advance(3);
-  assert.match(card(), /margin  held to expiry/);
+  assert.match(card(), /ordinary loan  held to expiry/);
   assert.match(card(), /put \$1,980\.00/);
   assert.match(card(), /week G-90-7-0001 · \$750 before candle 1, 1/);
 });
