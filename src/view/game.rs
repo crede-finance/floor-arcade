@@ -11,7 +11,7 @@ impl Sheet {
         }
         self.split(
             (Heading, super::board_name(app)),
-            (Dim, level.role().label().into()),
+            (Dim, level.role().name().into()),
         );
         self.gap();
         let wide = self.width >= WIDE;

@@ -124,7 +124,7 @@ impl Panel {
     }
 
     fn home(&mut self, app: &App) -> String {
-        self.rows.extend(marquee(self.width, &LOGO));
+        self.rows.extend(marquee(self.width, &LOGO, None));
         self.center(Bright, "Win the auction. Can you afford the next one?");
         self.blank();
         let wide = self.width >= WIDE;

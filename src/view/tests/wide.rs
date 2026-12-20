@@ -230,9 +230,9 @@ fn completion_card_and_quit_keep_the_round_intact() {
     for fact in [
         "36 / 36 STARS",
         "24 / 24",
-        "6 / 6",
-        "SAVE MARGIN",
-        "INSIDE FLOOR",
+        "9 / 9",
+        "BORROWER",
+        "LENDER",
         FLOOR,
         ARCADE,
     ] {

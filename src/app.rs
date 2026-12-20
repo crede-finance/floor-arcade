@@ -337,10 +337,10 @@ impl App {
                 Page::Boards(i) => match key {
                     Tab => {
                         self.filter = match self.filter {
-                            None => Some(Role::Rescue),
-                            Some(Role::Rescue) => Some(Role::Villain),
-                            Some(Role::Villain) => Some(Role::Floor),
-                            Some(Role::Floor) => None,
+                            None => Some(Role::Borrower),
+                            Some(Role::Borrower) => Some(Role::Trader),
+                            Some(Role::Trader) => Some(Role::Lender),
+                            Some(Role::Lender | Role::Dealer) => None,
                         };
                         self.move_cursor(LEVELS.len() - 1, 1);
                     }

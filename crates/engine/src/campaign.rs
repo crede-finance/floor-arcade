@@ -2,17 +2,18 @@ use crate::{Desk, Finish, Goal, Money, Tape};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
-    Rescue,
-    Villain,
-    Floor,
+    Borrower,
+    Dealer,
+    Lender,
+    Trader,
 }
-
 impl Role {
-    pub fn label(self) -> &'static str {
+    pub const fn name(self) -> &'static str {
         match self {
-            Self::Rescue => "SAVE MARGIN",
-            Self::Villain => "PLAY THE VILLAIN",
-            Self::Floor => "INSIDE FLOOR",
+            Self::Borrower => "BORROWER",
+            Self::Dealer => "DEALER",
+            Self::Lender => "LENDER",
+            Self::Trader => "TRADER",
         }
     }
 }
@@ -90,9 +91,9 @@ impl Level {
     pub fn role(self) -> Role {
         use Level::*;
         match self {
-            Practice | Gap | Double => Role::Rescue,
-            Bounce | Surplus => Role::Villain,
-            Squeeze | House | Storm | BuyBack | Credit | Headroom | Futures | Bell => Role::Floor,
+            Bounce => Role::Trader,
+            Storm | Surplus | Credit => Role::Lender,
+            _ => Role::Borrower,
         }
     }
 

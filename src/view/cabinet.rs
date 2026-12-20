@@ -4,7 +4,7 @@ use super::{App, Demo, FLOOR, Ink::*, Sheet, aligned};
 use crate::app::MenuChoice;
 use floor_engine::{Desk, LEVELS, Level, Puzzle, Role};
 
-const ROLES: [Role; 3] = [Role::Rescue, Role::Villain, Role::Floor];
+const ROLES: [Role; 3] = [Role::Borrower, Role::Trader, Role::Lender];
 
 pub(super) fn stars(n: u8) -> String {
     [1, 2, 3].map(|i| if i <= n { "*" } else { "·" }).join(" ")
@@ -141,13 +141,13 @@ impl Sheet {
         for role in ROLES {
             let (done, total) = count(app, Some(role));
             self.split(
-                (Heading, role.label().into()),
+                (Heading, role.name().into()),
                 (Net, format!("{total:02} BOARDS")),
             );
             let goal = match role {
-                Role::Rescue => "Keep every low above the sale line.",
-                Role::Villain => "Force a sale or wipe out the surplus.",
-                Role::Floor => "Price a loan, bid or decide to fund.",
+                Role::Borrower => "Keep every low above the sale line.",
+                Role::Trader => "Force a sale or wipe out the surplus.",
+                Role::Lender | Role::Dealer => "Price a loan, bid or decide to fund.",
             };
             self.split(
                 (Body, goal.into()),
@@ -164,7 +164,7 @@ impl Sheet {
         for (role, gap) in filters.zip([6, 2, 5, 4]) {
             let (_, n) = count(app, role);
             tabs.push((Body, " ".repeat(gap)));
-            let label = role.map_or("ALL", Role::label);
+            let label = role.map_or("ALL", Role::name);
             tabs.push((
                 if app.filter == role { Selected } else { Net },
                 format!(" {label} ({n}) "),
@@ -185,7 +185,7 @@ impl Sheet {
             left.board_footer();
             let (done, total) = count(app, app.filter);
             left.split(
-                (Heading, app.filter.map_or("CAMPAIGN", Role::label).into()),
+                (Heading, app.filter.map_or("CAMPAIGN", Role::name).into()),
                 (Net, format!("{done} / {total} SOLVED")),
             );
             left.space_at(19);
@@ -247,7 +247,7 @@ impl Sheet {
             self.rows.push(vec![
                 (ink(Net), format!(" {marker} {:02}   ", i + 1)),
                 (ink(Heading), format!("{:<name$}", level.title())),
-                (ink(Net), format!("{:<role$}", level.role().label())),
+                (ink(Net), format!("{:<role$}", level.role().name())),
                 (
                     ink(if score > 0 { Logo } else { Dim }),
                     format!("{} ", stars(score)),

@@ -21,9 +21,9 @@ impl Sheet {
             );
             for (i, level) in LEVELS.into_iter().enumerate() {
                 let role = match level.role() {
-                    Role::Rescue => "Save margin",
-                    Role::Villain => "Villain",
-                    Role::Floor => "Floor",
+                    Role::Borrower => "Save margin",
+                    Role::Trader => "Villain",
+                    Role::Lender | Role::Dealer => "Floor",
                 };
                 l.rows.push(vec![
                     (Net, format!("{:02}    ", i + 1)),
@@ -41,7 +41,7 @@ impl Sheet {
             );
             r.section("BY ROLE", "BEST STARS");
             r.space();
-            for role in [Role::Rescue, Role::Villain, Role::Floor] {
+            for role in [Role::Borrower, Role::Trader, Role::Lender] {
                 let (points, possible) = LEVELS
                     .into_iter()
                     .zip(app.progress.campaign)
@@ -51,7 +51,7 @@ impl Sheet {
                     });
                 let score = format!("{points} / {possible}");
                 r.rows.push(vec![
-                    (Heading, format!("{:<19}", role.label())),
+                    (Heading, format!("{:<19}", role.name())),
                     (Up, "█".repeat(points)),
                     (Dim, "░".repeat(possible - points)),
                     (Bright, format!("{score:>w$}", w = r.width - 19 - possible)),

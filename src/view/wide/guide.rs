@@ -41,7 +41,7 @@ impl Sheet {
                 format!(
                     "CLUE {} OF 3   /   {}",
                     app.round.hints,
-                    level.role().label()
+                    level.role().name()
                 ),
             );
         } else {
@@ -214,7 +214,7 @@ impl Sheet {
     }
 
     fn path_rules(&mut self, board: &Board, strike: bool, safe: bool) {
-        self.section("YOUR GOAL", board.level.role().label());
+        self.section("YOUR GOAL", board.level.role().name());
         self.space();
         self.para(Bright, board.objective);
         self.pad_to(5);

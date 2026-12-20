@@ -56,10 +56,10 @@ fn wide_board_selection_preserves_the_map_and_skips_dimmed_rows() {
             .contains("Steal the Bounce")
     );
     app.input(Down);
-    assert!(app.page == Page::Boards(4));
-    assert!(wide(&app).contains("DOUBLE DIP"));
+    assert!(app.page == Page::Boards(2));
+    assert!(wide(&app).contains("SQUEEZE"));
     app.input(Enter);
-    assert_eq!(app.round.board.level, Level::Double);
+    assert_eq!(app.round.board.level, Level::Squeeze);
 }
 
 #[test]

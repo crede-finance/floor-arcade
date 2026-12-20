@@ -180,7 +180,7 @@ fn filter_roles_and_retain_the_best_run_after_help() {
     }
     assert!(content(&app).contains("Thread the Gap"));
     assert!(!content(&app).contains("Steal the Bounce"));
-    for key in [Tab, crate::app::Key::Down, Enter] {
+    for key in [Tab, Tab, crate::app::Key::Down, Enter] {
         app.input(key);
     }
     assert_eq!(app.round.board.level, Level::Surplus);

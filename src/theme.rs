@@ -1,3 +1,4 @@
+use crate::PlayerRole;
 use clap::ValueEnum;
 use crossterm::style::Color;
 use serde::{Deserialize, Serialize};
@@ -15,6 +16,7 @@ pub enum Theme {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ink {
+    Player(PlayerRole),
     Title,
     Selected,
     Logo,
@@ -32,6 +34,7 @@ pub enum Ink {
 }
 
 pub struct Palette {
+    theme: Theme,
     bg: u32,
     fg: u32,
     dim: u32,
@@ -74,6 +77,7 @@ impl Theme {
     pub fn palette(self) -> Palette {
         match self {
             Self::Amber => Palette {
+                theme: self,
                 bg: 0x140b00,
                 fg: 0xffb000,
                 dim: 0xa06c00,
@@ -91,6 +95,7 @@ impl Theme {
                 okc: 0xfff1cc,
             },
             Self::Bbs => Palette {
+                theme: self,
                 bg: 0x0000aa,
                 fg: 0xd0d0d0,
                 dim: 0x55c8c8,
@@ -108,6 +113,7 @@ impl Theme {
                 okc: 0x55ff55,
             },
             Self::Cga => Palette {
+                theme: self,
                 bg: 0x000000,
                 fg: 0xffffff,
                 dim: 0x00aaaa,
@@ -125,6 +131,7 @@ impl Theme {
                 okc: 0x55ffff,
             },
             Self::Teletype => Palette {
+                theme: self,
                 bg: 0xf3efe4,
                 fg: 0x1d1d1b,
                 dim: 0x7d7a6f,
@@ -142,6 +149,7 @@ impl Theme {
                 okc: 0x000000,
             },
             Self::Phosphor => Palette {
+                theme: self,
                 bg: 0x031a09,
                 fg: 0x33ff66,
                 dim: 0x1c9a3a,
@@ -166,6 +174,20 @@ impl Palette {
     pub fn colors(&self, ink: Ink, indexed: bool) -> (Color, Color) {
         use Ink::*;
         let (fg, bg) = match ink {
+            // Reuse the reference colors. Teletype has only three strong
+            // foregrounds, so the role name is always visible as well.
+            Player(role) => (
+                match (self.theme, role) {
+                    (Theme::Bbs, PlayerRole::Borrower) => self.fg,
+                    (Theme::Bbs, PlayerRole::Trader) => self.up,
+                    (Theme::Cga, PlayerRole::Trader) => self.dim,
+                    (_, PlayerRole::Borrower) => self.logo,
+                    (_, PlayerRole::Dealer) => self.neton,
+                    (_, PlayerRole::Lender) => self.net,
+                    (_, PlayerRole::Trader) => self.hd,
+                },
+                self.bg,
+            ),
             Title => (self.ttf, self.ttb),
             Selected => (self.bg, self.fg),
             Logo => (self.logo, self.bg),
@@ -207,6 +229,35 @@ fn color(hex: u32, indexed: bool) -> Color {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn roles_keep_legible_existing_accents_in_every_theme() {
+        use PlayerRole::*;
+        for theme in [
+            Theme::Amber,
+            Theme::Bbs,
+            Theme::Cga,
+            Theme::Teletype,
+            Theme::Phosphor,
+        ] {
+            let p = theme.palette();
+            let mut used = Vec::new();
+            for role in [Borrower, Dealer, Lender, Trader] {
+                for indexed in [true, false] {
+                    let (ink, paper) = p.colors(Ink::Player(role), indexed);
+                    assert_ne!(ink, paper, "{theme:?} {role:?}");
+                    if !indexed && !used.contains(&ink) {
+                        used.push(ink);
+                    }
+                }
+            }
+            assert_eq!(
+                used.len(),
+                if theme == Theme::Teletype { 3 } else { 4 },
+                "{theme:?}"
+            );
+        }
+    }
+
     #[test]
     fn match_the_reference_palettes() {
         let html = include_str!("../docs/reference/floor-arcade-mock.html");

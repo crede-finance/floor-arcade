@@ -20,7 +20,7 @@ const LOGO: [[u8; 5]; 10] = [
 impl Sheet {
     pub(super) fn home(&mut self, app: &App, demo: Demo) {
         self.rows
-            .extend(floor_arcade::display::marquee(self.width, &LOGO));
+            .extend(floor_arcade::display::marquee(self.width, &LOGO, None));
         let music = if app.muted {
             "muted"
         } else if app.music {
@@ -92,7 +92,7 @@ impl Sheet {
         self.rule(
             app.filter
                 .map_or("ALL 12 PUZZLES   /   TAB FILTERS BY ROLE", |role| {
-                    role.label()
+                    role.name()
                 }),
         );
         self.gap();
@@ -103,7 +103,7 @@ impl Sheet {
         {
             let marker = if i == selected { ">" } else { " " };
             let stars = app.progress.campaign[i] as usize;
-            let role = level.role().label();
+            let role = level.role().name();
             self.choice(
                 i == selected,
                 format!(
