@@ -4,6 +4,36 @@ pub(super) fn clock(seconds: i64) -> String {
     format!("{:02}:{:02}", seconds / 60, seconds % 60)
 }
 
+impl Sheet {
+    pub(super) fn ask_steps(&mut self, market: floor_engine::auction::Auction, steps: usize) {
+        let duration = market.curve.seconds();
+        let mut curve = Diagram::new(self.width, steps);
+        let x = |i| 6 + i * (self.width - 8) / steps;
+        for i in 0..steps {
+            let from = if i == 0 { '◆' } else { '└' };
+            let to = if i + 1 == steps { '◆' } else { '┐' };
+            let segment = format!("{from}{}{to}", "─".repeat(x(i + 1) - x(i) - 1));
+            curve.label(
+                x(i),
+                i,
+                if i + 1 == steps { Heading } else { Line },
+                &segment,
+            );
+        }
+        curve.label(0, 0, Heading, &market.unit_ask(0).to_string());
+        curve.label(
+            0,
+            steps - 1,
+            Heading,
+            &market.unit_ask(duration).to_string(),
+        );
+        self.rows.extend(curve.rows());
+        self.split(
+            (Net, "      00:00".into()),
+            (Net, format!("{}:00", duration / 60)),
+        );
+    }
+}
 pub(super) fn ask_curve(
     width: usize,
     height: usize,
@@ -64,7 +94,7 @@ pub(super) fn ask_curve(
             if x < first + 14 { x + 6 } else { first + 1 },
             y,
             Net,
-            " YOUR BID ",
+            " SALE PRICE ",
         );
         chart.dot(x, y, Selected, '◆');
     }

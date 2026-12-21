@@ -52,7 +52,7 @@ impl Sheet {
                 continue;
             }
             let mark = if i == index { "▸" } else { " " };
-            self.ink_choice(
+            self.choice(
                 if i == index { Selected } else { Body },
                 format!(
                     "{mark}{}  ${:<4}{:>9}{:>w$}{:>w$}{:>w$}",
@@ -196,7 +196,7 @@ impl Sheet {
                 self.line(Net, header);
                 for (i, &loan) in t.loans.iter().enumerate() {
                     if !loan.eligible() {
-                        self.ink_choice(
+                        self.choice(
                             Net,
                             format!("×{}  ${}   Above repayment limit", i + 1, loan.strike),
                         );
@@ -220,7 +220,7 @@ impl Sheet {
                         net(t.average(loan).unwrap())
                     };
                     row.push_str(&format!("{average:>w$}"));
-                    self.ink_choice(if i == index { Selected } else { Body }, row);
+                    self.choice(if i == index { Selected } else { Body }, row);
                 }
                 self.gap();
                 if cash.is_none() && pay.is_none() {
@@ -287,7 +287,7 @@ impl Sheet {
                     } else {
                         format!("{:>13}", usd(offer.cash()))
                     };
-                    self.ink_choice(
+                    self.choice(
                         if index == i { Selected } else { Body },
                         format!(
                             "{}{}  ${:<10}{:>9}{today}{:>10}{:>10}",

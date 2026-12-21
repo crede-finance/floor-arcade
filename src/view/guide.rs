@@ -1,57 +1,21 @@
 //! A guide explains a mechanic without grading a draft. Only H spends a hint.
 //! Loan details follow the highlighted quote until the player locks it.
-use super::{ARCADE, App, FLOOR, Ink::*, Overlay, Page, Sheet};
-use floor_engine::{Choice, Desk, Level, Phase, Puzzle, Receipt, Replay};
+use super::{App, FLOOR, Ink::*, Overlay, Page, Sheet, strikes::outcome, usd};
+use floor_engine::{Choice, DAYS, Desk, Level, OPEN_PRICE, Phase, Puzzle, Receipt, Replay};
 
 impl Sheet {
-    pub(super) fn complete(&mut self, app: &App) {
-        self.center(Selected, "* * *   CAMPAIGN COMPLETE   * * *");
-        self.gap();
-        self.center(
-            Win,
-            &format!("All 12 solved    /    {} of 36 stars", app.progress.total()),
-        );
-        self.space();
-        for group in 0..2 {
-            let scores = (group * 6..group * 6 + 6)
-                .map(|i| {
-                    let stars = usize::from(app.progress.campaign[i]);
-                    format!(
-                        "{:02} {}{}",
-                        i + 1,
-                        "*".repeat(stars),
-                        "·".repeat(3 - stars)
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join("   ");
-            self.center(Heading, &scores);
-        }
-        self.space();
-        self.para(Body,"One wick can end a margin loan. Floor gives the borrower the full term to repay. A default still puts the lot at risk.");
-        self.space();
-        self.panel(
-            "EXPLORE FLOOR",
-            vec![
-                vec![(
-                    Body,
-                    "Read the lightpaper and try the loan simulator".into(),
-                )],
-                vec![(Win, FLOOR.into())],
-                vec![],
-                vec![(Body, "Challenge a friend to the same daily puzzle".into())],
-                vec![(Win, ARCADE.into())],
-            ],
-        );
-        self.controls = "C print card    D daily    B boards    Enter menu".into();
-    }
-
     pub(super) fn dialog(&mut self, app: &App, overlay: Overlay) {
-        if self.width >= super::WIDE {
-            self.wide_dialog(app, overlay);
+        if overlay == Overlay::Bill
+            && let (Puzzle::Path(t), Phase::Choose(i)) = (&app.round.board.puzzle, &app.round.phase)
+            && let Some(floor_engine::Outlook::Bell { low, high }) = t.outlook()
+        {
+            self.ending_bill(t, *i, low, high);
             return;
         }
-        let board = &app.round.board;
+        if self.width >= super::WIDE && overlay == Overlay::Bill {
+            self.loan_desk(app);
+            return;
+        }
         self.controls = "Enter return    Q quit".into();
         match overlay {
             Overlay::Quit => {
@@ -80,30 +44,6 @@ impl Sheet {
                 self.center(Body, "Select this text or use terminal scrollback.");
                 self.controls = "Enter return    Q quit".into();
             }
-            Overlay::Hint => {
-                self.rule(&format!(
-                    "HINT {} / 3   +   {}",
-                    app.round.hints,
-                    board.level.title()
-                ));
-                self.goal(board.objective);
-                self.para(Win, &app.round.hint());
-                self.space();
-                self.line(
-                    Net,
-                    if board.level == Level::Practice {
-                        "Practice is unscored. Try as many orders as you like."
-                    } else {
-                        "Two stars are still possible. Try a fresh run for three."
-                    },
-                );
-                self.controls = if app.round.hints < 3 {
-                    "H next hint   ? rules   V bill   Enter return"
-                } else {
-                    "? rules   V bill   Enter return"
-                }
-                .into();
-            }
             Overlay::Help => self.help(app),
             Overlay::Bill => self.bill(app),
         }
@@ -123,6 +63,12 @@ impl Sheet {
         };
         match desk {
             None => {
+                let trader = board.level == Level::Bounce;
+                self.para(Heading, if trader {
+                    "The ordinary loan sells the borrower's tokens as soon as the price touches the sale line."
+                } else {
+                    "An ordinary loan can sell your stock early. Traders call it a margin loan. A Floor loan lets you wait until repayment."
+                });
                 self.panel(
                     "ONE DAY   /   MOVE +5   /   WICK ↓25",
                     vec![
@@ -136,17 +82,24 @@ impl Sheet {
                             (Selected, "X".into()),
                             (Line, "┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┼┄┄┄  SALE".into()),
                         ],
-                        vec![(Line, "     $155         └─────────▼─────────┘   LOW".into())],
+                        vec![(
+                            Line,
+                            "     $155         └─────────▼─────────┘   LOWEST".into(),
+                        )],
                     ],
                 );
                 self.para(Body, "Add the move to the open for the close. Subtract the wick from the lower of those two prices for the low.");
-                self.para(Heading,"This day closes up $5. Margin already sold at $158 on the way down. Floor keeps the tokens until repayment.");
+                self.para(Heading,"This day closes up $5. The ordinary loan already sold at $158 on the way down.");
                 self.gap();
                 self.rule("SWAP WHOLE CARDS");
                 self.para(Body,"Each close opens the next day. Pick two numbers to swap the moves and their wicks. The price path changes. The final sum stays the same.");
                 self.para(Net,"← → inspect a day. Space picks it. U undoes. Enter runs the plan. V shows the exact sale line each day.");
             }
-            Some(Desk::Storm | Desk::BuyBack | Desk::Surplus) => {
+            Some(Desk::Storm | Desk::Surplus) => {
+                self.para(Heading,"You lent the money. Pick the sale price that produces the requested repayment. The chart marks when the falling price reaches it.");
+                self.waterfall();
+            }
+            Some(Desk::BuyBack) => {
                 self.rule("DUTCH AUCTION   /   ONE LOT");
                 self.para(Body,"The ask falls over time. Your limit is the most you will pay per token. Multiply by 100 for the whole lot.");
                 self.para(Heading,"◆ marks when the ask reaches your limit. A rival can buy first and wins a tie. Below $30 your bid never fills.");
@@ -155,15 +108,15 @@ impl Sheet {
             }
             Some(Desk::Credit) => {
                 self.rule("BEFORE YOU LEND");
-                self.para(Body,"Check that you can buy a put for every token. Then compare what the vault is owed with the money on hand when the lot sells.");
+                self.para(Body,"Check that you can buy a put for every token. Then compare what the lending vault is owed with the money on hand when the lot sells.");
                 self.gap();
                 self.waterfall();
             }
             Some(Desk::Headroom) => {
                 self.rule("SIZE THE LOAN");
-                self.para(Body,"A higher strike supports more debt. The full premium comes out of the principal today. The screen quote is only available for a small trade.");
-                self.line(Heading, "Repayment cap = 95% x strike x tokens");
-                self.line(Heading, "Cash today = principal - full premium");
+                self.para(Body,"A higher put strike supports more debt. The put cost comes out of the loan today. A small trade may cost less per token.");
+                self.line(Heading, "Repayment cap = 95% x put strike x tokens");
+                self.line(Heading, "Cash today = loan - put cost");
             }
         }
         self.gap();
@@ -171,10 +124,14 @@ impl Sheet {
         self.line(Body, "*     Solve the puzzle.");
         self.line(
             Body,
-            "**    Lowest cost, then fewest swaps, or best desk choice.",
+            if matches!(app.round.board.level, Level::Bell | Level::Futures) {
+                "**    Lowest average cost over both bells, then fewest swaps."
+            } else {
+                "**    Lowest cost, then fewest swaps, or best decision."
+            },
         );
-        self.line(Body, "***   Do both on the first attempt without H.");
-        self.line(Net, "? and V are free. Practice is unscored.");
+        self.line(Body, "***   Do both on the first try. Hint 1 is free.");
+        self.line(Net, "Hints 2 and 3 cap stars at 2. Practice is unscored.");
         if app.page == Page::Game {
             self.controls = "Enter return   V bill".into();
         }
@@ -182,16 +139,19 @@ impl Sheet {
 
     fn waterfall(&mut self) {
         self.rule("WHO GETS PAID FIRST");
-        self.para(
-            Heading,
-            "Lot sale + paid put → principal → interest → surplus",
-        );
-        self.para(Body,"The vault gets principal first, then interest. The borrower gets what is left. Put cash waits for a sale. A late put covers any unpaid vault claim first.");
+        self.para(Heading, "Lot sale + paid put → loan → interest → surplus");
+        self.para(Body,"The lending vault gets the amount lent first, then interest. The borrower gets what is left. Put cash waits for a sale. A late put pays the lender first.");
     }
 
     fn bill(&mut self, app: &App) {
         let board = &app.round.board;
-        self.rule("LOAN DESK   /   SIMULATED USDC");
+        if board.level == Level::Bounce {
+            self.rule("ORDINARY LOAN   /   SIMULATED USDC");
+            self.daily_prices(&app.bill_week().expect("trader week"));
+            self.controls = "Enter return   ? rules".into();
+            return;
+        }
+        self.rule("LOAN VIEW   /   SIMULATED USDC");
         match (&board.puzzle, &app.round.phase) {
             (Puzzle::Path(tape), phase) => {
                 let week = app.bill_week();
@@ -215,50 +175,62 @@ impl Sheet {
                 self.line(
                     Heading,
                     format!(
-                        "{} tokens at $180   Strike ${}   Premium {}",
-                        loan.tokens, loan.strike, loan.premium
+                        "{} tokens at ${OPEN_PRICE}   Put strike ${}   Put cost {}",
+                        loan.tokens,
+                        loan.strike,
+                        usd(loan.premium)
                     ),
                 );
                 self.line(
                     Body,
                     format!(
-                        "Principal {}   Interest {}   Cash {}",
-                        loan.principal,
-                        loan.interest(7),
-                        loan.cash()
+                        "Amount borrowed {}   Interest {}   Cash {}",
+                        usd(loan.principal),
+                        usd(loan.interest(DAYS)),
+                        usd(loan.cash())
                     ),
                 );
                 self.line(
                     Body,
                     format!(
                         "Repay {}   95% repayment cap {}",
-                        loan.due(),
-                        loan.ceiling()
+                        usd(loan.due()),
+                        usd(loan.ceiling())
                     ),
                 );
                 self.gap();
                 if let Phase::Result(Receipt::Path { replay, .. }) = phase
                     && board.level != Level::Practice
                 {
-                    self.line(
+                    self.para(
                         Body,
-                        format!("Ordinary loan interest {}", replay.margin_interest()),
-                    );
-                    self.line(
-                        Body,
-                        format!(
-                            "Floor cost = {} + {} premium - {} payout",
-                            loan.interest(7),
-                            loan.premium,
-                            loan.payout(replay.price)
+                        &format!(
+                            "Floor cost = {} + {} put cost - {} payout = you {}.",
+                            usd(loan.interest(DAYS)),
+                            usd(loan.premium),
+                            usd(loan.payout(replay.price)),
+                            outcome(replay.cost())
                         ),
                     );
-                    self.para(Net,"Floor assumes full repayment from separate cash and full put settlement. Lost price moves exclude interest.");
+                    self.para(
+                        Net,
+                        "You repay with separate cash. The put pays in full if due.",
+                    );
                 } else {
-                    self.para(Net, "Put payout = 50 x the gap below strike at expiry.");
-                    self.para(Net, "Financing cost = interest + premium - put payout.");
+                    self.para(
+                        Net,
+                        &format!(
+                            "Put payout = {} x the gap below put strike at expiry.",
+                            loan.tokens
+                        ),
+                    );
+                    self.para(Net, "Loan cost = interest + put cost - put payout.");
                 }
-                self.para(Body,"Margin sale line = accrued debt / (80% x 50 tokens). No penalty or slippage in this simulation.");
+                self.para(
+                    Body,
+                    &format!("Sale line = debt to date / (80% x {} tokens).", loan.tokens),
+                );
+                self.para(Net, "Price moves exclude interest. No penalty or slippage.");
             }
             (Puzzle::Decision(desk), phase) => {
                 self.goal(board.objective);
@@ -273,7 +245,7 @@ impl Sheet {
                         };
                         self.line(
                             Heading,
-                            format!("Premium {}   /   7 days at 10% APR", loan.premium),
+                            format!("Put cost {}   /   7 days at 10% APR", usd(loan.premium)),
                         );
                         self.quote_panel(loan, 8);
                         if let Some(market) = desk.bid_market() {
@@ -281,7 +253,8 @@ impl Sheet {
                                 Body,
                                 format!(
                                     "Settled at ${}    Paid put {}",
-                                    market.reference, market.put
+                                    market.reference,
+                                    usd(market.put)
                                 ),
                             );
                         }
@@ -293,7 +266,7 @@ impl Sheet {
                     }
                     _ => unreachable!("desks have no daily path"),
                 }
-                self.para(Body,"The 5% buffer applies to principal plus interest. Interest rounds up once to a millionth of a dollar.");
+                self.para(Body,"The 5% buffer applies to the amount borrowed plus interest. Interest rounds up once to a millionth of a dollar.");
                 if *desk != Desk::Headroom {
                     self.waterfall();
                 }
@@ -307,7 +280,7 @@ impl Sheet {
     fn daily_prices(&mut self, r: &Replay) {
         self.line(
             Heading,
-            "DAY     OPEN    LOW     CLOSE   SALE LINE    MARGIN",
+            "DAY     OPEN LOWEST     CLOSE   SALE LINE    ORDINARY",
         );
         for (i, c) in r.candles.iter().enumerate() {
             let (ink, state) = match r.sale {
@@ -323,7 +296,7 @@ impl Sheet {
                     c.open,
                     c.low,
                     c.close,
-                    c.line.to_string()
+                    usd(c.line)
                 ),
             );
         }

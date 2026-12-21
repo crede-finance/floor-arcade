@@ -2,14 +2,11 @@
 //! in cells before color is applied. Vertical whitespace is expendable, data
 //! and chart rows are not.
 mod decisions;
-mod finish;
-mod guide;
+
 mod loans;
 mod receipts;
 
-use super::{
-    App, Demo, FLOOR, Ink, Ink::*, Overlay, Page, Row, Sheet, aligned, board_name, plot, usd,
-};
+use super::{App, FLOOR, Ink, Ink::*, Row, Sheet, aligned, board_name, plot, usd};
 use floor_engine::{Choice, DAYS, Desk, Level, Loan, Money, Phase, Puzzle, Receipt, Replay};
 
 fn dollars(amount: Money) -> String {
@@ -35,16 +32,6 @@ fn badge(label: &str, text: impl Into<String>, ink: Ink) -> Row {
 }
 
 impl Sheet {
-    pub(super) fn wide_dialog(&mut self, app: &App, overlay: Overlay) {
-        match overlay {
-            Overlay::Help => self.field_guide(app, false),
-            Overlay::Hint => self.field_guide(app, true),
-            Overlay::Bill => self.loan_desk(app),
-            Overlay::Card => self.wide_card(app),
-            Overlay::Quit => self.wide_quit(app),
-        }
-    }
-
     fn caption(&mut self, label: &str, title: impl Into<String>, tail: impl Into<String>) {
         let mut row = vec![(Selected, format!(" {label} "))];
         row.extend(aligned(
@@ -103,49 +90,16 @@ impl Sheet {
         self.pad_to(self.height);
     }
 
-    fn end_note(&mut self, text: impl Into<String>, tag: impl Into<String>) {
-        self.split((Heading, text.into()), (Net, tag.into()));
-    }
-
     fn meter(&mut self, used: usize, ink: Ink, other: Ink) {
         self.rows.push(vec![
             (ink, "█".repeat(used)),
             (other, "░".repeat(self.width - used)),
         ]);
     }
-
-    fn result_keys(&mut self, app: &App, retry: &str) {
-        self.controls = if app.round.score().is_none() {
-            format!("[ENTER] retry    {retry}    [H] hint    [V] loan desk")
-        } else {
-            let action = if app.progress.complete() && !app.daily {
-                "finish campaign"
-            } else {
-                "continue"
-            };
-            format!("[ENTER] {action}    [R] replay    [C] print    [V] loan desk")
-        };
-    }
-
-    fn grade(&self, app: &App, miss: impl Into<String>) -> Row {
-        match app.round.score() {
-            None => badge("MISS", miss, Alert),
-            Some(0) => badge("PRACTICE SOLVED!", "Ready for board 1", Win),
-            Some(stars) => {
-                let score = format!(
-                    "{}   {stars} / 3 stars     Attempts {}   Hints {}",
-                    super::cabinet::stars(stars),
-                    app.round.attempts,
-                    app.round.hints
-                );
-                badge("PUZZLE SOLVED!", score, Win)
-            }
-        }
-    }
 }
 
 fn funding_label(app: &App) -> &'static str {
-    if app.round.board.level.role() == floor_engine::Role::Lender {
+    if app.displayed_role() == floor_engine::Role::Lender {
         "WHEN YOU LENT"
     } else {
         "WHEN YOU BORROWED"

@@ -2,46 +2,35 @@
 //! Price boards reserve room for the line and wick even during practice.
 //! [output] applies the palette and glyph fallback after measuring content.
 mod bidding;
-mod briefing;
-mod cabinet;
 mod charts;
 mod comparison;
-mod demo;
+
 mod desk;
 mod game;
 mod guide;
 mod planner;
-mod previews;
+
 mod strikes;
 mod wide;
 use crate::{
-    app::{ARCADE, App, FLOOR, Overlay, Page},
+    app::{App, FLOOR, Overlay, Page},
     sound::Sound,
 };
-mod menu;
+
 mod output;
 mod plot;
 use crate::theme::Ink;
 use Ink::*;
-pub use demo::Demo;
-#[cfg(test)]
-use floor_engine::{Level, Phase, Puzzle};
 pub use output::{Output, draw};
 
 use floor_arcade::display::{self, Row, WIDE, aligned, usd};
 
-pub use floor_arcade::display::WIDE_COLS;
-
 fn board_name(app: &App) -> String {
-    let level = app.round.board.level;
-    let number = if app.daily {
-        format!("UTC {}", app.day)
-    } else {
-        level
-            .number()
-            .map_or_else(|| "P".into(), |n| format!("{n:02}"))
-    };
-    format!("{number}  {}", level.title())
+    let l = app.round.board.level;
+    if app.daily {
+        return format!("Daily {}", app.day);
+    }
+    l.title().to_string()
 }
 
 #[derive(Default)]
@@ -113,7 +102,7 @@ impl Sheet {
                 (Heading, format!(" {text}")),
             ]);
         } else {
-            self.para(Heading, text);
+            self.para(Heading, &format!("GOAL   {text}"));
         }
     }
     fn center(&mut self, ink: Ink, text: &str) {
@@ -137,12 +126,7 @@ impl Sheet {
         self.rows.push(aligned(self.width, left, right));
     }
 
-    fn ink_choice(&mut self, ink: Ink, text: String) {
-        self.line(ink, format!("{text:<width$}", width = self.width));
-    }
-
-    fn choice(&mut self, selected: bool, text: String) {
-        let ink = if selected { Selected } else { Body };
+    fn choice(&mut self, ink: Ink, text: String) {
         self.line(ink, format!("{text:<width$}", width = self.width));
     }
 
@@ -174,7 +158,7 @@ impl Sheet {
     }
 }
 
-fn screen(app: &App, width: usize, height: usize, demo: Demo) -> Sheet {
+fn screen(app: &App, width: usize, height: usize) -> Sheet {
     let mut sheet = Sheet {
         width,
         height,
@@ -182,20 +166,30 @@ fn screen(app: &App, width: usize, height: usize, demo: Demo) -> Sheet {
     };
     if let Some(overlay) = app.overlay {
         sheet.dialog(app, overlay);
+    } else if app.page == Page::Home {
+        sheet.rule("WICK SHIFT");
+        for (i, l) in floor_engine::LEVELS.iter().enumerate() {
+            sheet.line(
+                Body,
+                format!(
+                    "{}   {}    {}",
+                    char::from(b'A' + i as u8),
+                    l.role().name(),
+                    l.title()
+                ),
+            );
+        }
+        sheet.controls = "Enter practice    A-L board    Z daily    Q quit".into();
     } else {
-        sheet.page(app, demo);
+        sheet.game(app);
     }
     sheet
 }
 
 impl Sheet {
-    fn page(&mut self, app: &App, demo: Demo) {
-        match app.page {
-            Page::Home => self.home(app, demo),
-            Page::Game => self.game(app),
-            Page::Boards(i) => self.boards(app, i),
-            Page::Complete if self.width >= WIDE => self.wide_complete(app),
-            Page::Complete => self.complete(app),
+    fn pad_to(&mut self, n: usize) {
+        while self.rows.len() < n {
+            self.space()
         }
     }
 }

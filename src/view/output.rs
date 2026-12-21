@@ -1,38 +1,26 @@
 //! Wick Shift status and controls around the shared terminal frame.
-use super::{App, Ink::*, Overlay, Page, Row, Sound, screen};
+use super::{App, Ink::*, Overlay, Row, Sound, screen};
 #[cfg(test)]
 pub(super) use display::ascii;
-use floor_arcade::display::{self, Display, Frame};
+use floor_arcade::display::{self, Display, Frame, RoleHeader};
 use std::io::{self, Write};
 
 #[derive(Default, Clone, Copy)]
 pub struct Output {
     pub ascii: bool,
     pub indexed: bool,
-    pub demo: super::Demo,
 }
 
 /// Preserve both edges of the header at the minimum supported width.
-fn header(app: &App, sound: &Sound, width: usize) -> Row {
-    let status = sound.status();
-    // Saving is immediate. Revealing the star count here would spoil the last price.
+fn header(app: &App, _sound: &Sound, width: usize) -> Row {
     let points = if app.reveal.is_some() {
         "REPLAY".to_owned()
-    } else if app.daily && app.page == Page::Game {
-        format!(
-            "DAILY {}/3",
-            app.progress
-                .daily
-                .get(&app.day.to_string())
-                .copied()
-                .unwrap_or_default()
-        )
     } else {
-        format!("{:02}/36 *", app.progress.total())
+        super::board_name(app)
     };
-    let label = " FLOOR ARCADE  WICK SHIFT";
-    let tail = format!("SIM   {points}   S {status} ");
-    vec![(Title, format!("{label}{tail:>n$}", n = width - label.len()))]
+    let tail = format!("SIM   {points} ");
+    app.displayed_role()
+        .header(width, "WICK SHIFT", tail, format!("SIM {points}"))
 }
 
 pub fn draw(
@@ -51,14 +39,24 @@ pub fn draw(
         indexed: output.indexed,
     };
     display::draw(out, settings, cols, rows, |width, height| {
-        let sheet = screen(app, width, height, output.demo);
+        let sheet = screen(app, width, height);
         let label = app.theme.map_or("COLOR", |t| t.label());
-        let footer = format!("[T] {label:<8}  [B] boards  [M] menu  [?] help  [C] card  [Q] quit");
-        let compact = format!("[T] {label:<8}  B boards  M menu  ? guide  C card  Q quit");
+        let footer = format!("[T] {label:<8}  [Esc] back  [M] menu  [?] help  [C] card  [Q] quit");
+        let compact = format!("[T] {label:<8}  Esc back  M menu  ? guide  C card  Q quit");
         let info = match app.overlay {
             Some(Overlay::Quit) => String::new(),
             Some(Overlay::Card) => format!("[T] {label:<8}  [Esc] return   [Q] quit"),
             _ if app.reveal.is_some() => format!("[T] {label:<8}  [S] sound   [Q] quit"),
+            None if app.round.score().is_none()
+                && !matches!(app.round.phase, floor_engine::Phase::Result(_)) =>
+            {
+                if app.round.board.level == floor_engine::Level::Practice {
+                    "H hint   V bill   ? help   Esc back   M menu   Q quit"
+                } else {
+                    "H hint 1 free, 2-3 cap at 2 stars   V bill  ? help  M menu  Q"
+                }
+                .into()
+            }
             _ if footer.len() > width => compact,
             _ => footer,
         };
@@ -66,9 +64,10 @@ pub fn draw(
             header: header(app, sound, width),
             rows: sheet.rows,
             controls: sheet.controls,
-            footer: vec![match &app.warning {
-                Some(warning) => (Alert, warning.clone()),
-                None => (Dim, info),
+            footer: vec![match (&app.warning, &app.notice) {
+                (Some(warning), _) => (Alert, warning.clone()),
+                (_, Some(notice)) => (Heading, notice.clone()),
+                _ => (Dim, info),
             }],
         }
     })

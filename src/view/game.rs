@@ -126,7 +126,7 @@ impl Sheet {
                     strikes::payout(loan, Desk::HEADROOM_FORECAST.1)
                 ),
             };
-            self.ink_choice(
+            self.choice(
                 if i == index {
                     Selected
                 } else if blocked {

@@ -114,9 +114,10 @@ fn run(args: Args, session: Terminal) -> io::Result<()> {
         app.start(Level::Practice, args.daily);
     }
     app.theme = display::initial_theme(args.mono, args.theme, app.progress.theme);
-    app.music &= !args.no_music;
-    let mut output = view::Output {
-        demo: view::Demo::default(),
+    if args.no_music {
+        app.music = floor_arcade::sound::Music::Off;
+    }
+    let output = view::Output {
         ascii: args.ascii,
         indexed: display::indexed(),
     };
@@ -124,34 +125,21 @@ fn run(args: Args, session: Terminal) -> io::Result<()> {
     sound.set(app.muted);
     let mut redraw = true;
     let mut next = Instant::now();
-    let mut demo_start = None;
-    let mut demo_next: Option<Instant> = None;
     while !session.stopped() {
         if app.reveal.is_some() && Instant::now() >= next {
             next = Instant::now() + tick(&mut app, &sound);
             redraw = true;
         }
-        if redraw || demo_next.is_some_and(|t| t <= Instant::now()) {
+        if redraw {
             let (w, h) = terminal::size()?;
-            app.wide_terminal = w >= view::WIDE_COLS;
-            if !args.still
-                && w >= view::WIDE_COLS
-                && h >= 24
-                && app.page == app::Page::Home
-                && app.overlay.is_none()
-                && app.menu_choice() == app::MenuChoice::Practice
-            {
-                let start = *demo_start.get_or_insert_with(Instant::now);
-                let (frame, end) = view::Demo::at(start.elapsed());
-                output.demo = frame;
-                demo_next = end.map(|elapsed| start + elapsed);
-            } else {
-                demo_start = None;
-                demo_next = None;
-                output.demo = view::Demo::default();
-            }
+            app.wide_terminal = w >= 120;
             let mut frame = Vec::new();
-            sound.track(app.menu_music().then_some(floor_arcade::sound::Track::Menu));
+            app.lights = floor_arcade::feedback::Animation::default().frame(
+                app.scene(),
+                Instant::now(),
+                true,
+            );
+            sound.track(app.track());
             app.scroll = view::draw(&mut frame, &app, &sound, output, w, h)?;
             let mut out = io::stdout().lock();
             out.write_all(&frame)?;
@@ -160,8 +148,6 @@ fn run(args: Args, session: Terminal) -> io::Result<()> {
         }
         let wait = if app.reveal.is_some() {
             next.saturating_duration_since(Instant::now())
-        } else if let Some(deadline) = demo_next {
-            deadline.saturating_duration_since(Instant::now())
         } else {
             Duration::from_millis(250)
         };
@@ -180,6 +166,24 @@ fn run(args: Args, session: Terminal) -> io::Result<()> {
             continue;
         };
         redraw = true;
+        if app.page == app::Page::Home && app.overlay.is_none() {
+            use floor_arcade::terminal::Key::*;
+            match input {
+                Enter => {
+                    app.start(Level::Practice, false);
+                    continue;
+                }
+                Char('z') => {
+                    app.start(Level::Practice, true);
+                    continue;
+                }
+                Char(ch @ 'a'..='l') => {
+                    app.start(LEVELS[ch as usize - 'a' as usize], false);
+                    continue;
+                }
+                _ => {}
+            }
+        }
         match app.input(input) {
             Effect::Exit => break,
             Effect::Print => Terminal::print(&app.card())?,
@@ -197,6 +201,7 @@ fn run(args: Args, session: Terminal) -> io::Result<()> {
                 app.reveal = Some(0);
                 next = Instant::now();
             }
+            Effect::Delivery(cue) => sound.delivery(cue),
             Effect::None => {}
         }
         if let (Ok(path), Some(previous)) = (&path, &mut saved)
@@ -218,4 +223,102 @@ fn main() -> Result<(), Box<dyn Error>> {
     let args = Args::parse();
     run(args, Terminal::enter("Wick Shift")?)?;
     Ok(())
+}
+#[cfg(test)]
+fn assert_price_count(rows: &[display::Row]) {
+    // Count financial figures, including both ends of a range like 96-98%.
+    // Keys, step numbers and game time are navigation and context.
+    let text = rows
+        .iter()
+        .flatten()
+        .map(|(_, s)| s.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let prices = text.matches('$').count();
+    let rates: usize = text
+        .split_whitespace()
+        .filter(|w| w.contains('%'))
+        .map(|w| w.split('-').count())
+        .sum();
+    assert!(prices + rates <= 15, "Too many financial figures in {text}");
+}
+
+#[cfg(test)]
+fn assert_game_copy(role: floor_engine::Role, rows: &[display::Row]) {
+    let lines = rows.iter().map(|row| {
+        row.iter()
+            .map(|(_, part)| part.as_str())
+            .collect::<String>()
+    });
+    let text = lines.collect::<Vec<_>>().join(" ").to_lowercase();
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if role != floor_engine::Role::Borrower {
+        for phrase in ["your tokens", "your floor loan"] {
+            assert!(!text.contains(phrase), "{role:?} sees {phrase:?} in {text}");
+        }
+        for payment in text.split("you pay ").skip(1) {
+            assert!(
+                !payment.split(". ").next().unwrap().contains("interest"),
+                "{role:?} pays interest in {text}"
+            );
+        }
+    }
+    for amount in text.split('$').skip(1) {
+        assert!(
+            amount.bytes().take_while(u8::is_ascii_digit).count() <= 3,
+            "Ungrouped amount in {text}"
+        );
+    }
+}
+
+#[cfg(test)]
+fn assert_plain_words(text: &str) {
+    assert!(
+        !text
+            .as_bytes()
+            .windows(2)
+            .any(|s| s[0] == b'D' && s[1].is_ascii_digit()),
+        "Day shorthand in {text}"
+    );
+    let lower = text
+        .to_lowercase()
+        .replace("wick shift", "")
+        .replace("closing bell", "")
+        .replace("closing-bell", "")
+        .replace("lending vault", "")
+        .replace("put strike", "");
+    let words: Vec<_> = lower.split(|c: char| !c.is_ascii_alphabetic()).collect();
+    for banned in [
+        "margin",
+        "bell",
+        "wick",
+        "low",
+        "strike",
+        "premium",
+        "principal",
+        "cover",
+        "hedge",
+        "claim",
+        "vault",
+        "reserve",
+        "gross",
+        "short",
+        "shift",
+        "triggered",
+        "collateral",
+    ] {
+        assert!(!words.contains(&banned), "Found {banned} in {text}");
+    }
+    for banned in [
+        "80% ltv",
+        "forced sale",
+        "financing cost",
+        "net outlay",
+        "screen quote",
+        "resale spread",
+        "hype leg",
+        "standing bid",
+    ] {
+        assert!(!lower.contains(banned), "Found {banned} in {text}");
+    }
 }

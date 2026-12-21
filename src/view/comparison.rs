@@ -8,7 +8,11 @@ impl Sheet {
         let grade = match stars {
             None => "TRY AGAIN".to_string(),
             Some(0) => "SOLVED".into(),
-            Some(s) => format!("{} {}  {s}/3", "SOLVED", "*".repeat(s as usize)),
+            Some(s) => format!(
+                "{} {}  {s}/3",
+                a.lights.banner,
+                "*".repeat(s.min(a.lights.lit) as usize)
+            ),
         };
         self.split(
             (Heading, title.into()),

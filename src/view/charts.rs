@@ -87,10 +87,3 @@ impl Sheet {
         }
     }
 }
-pub(super) fn sale_range(r: &Replay) -> String {
-    format!(
-        "80% LTV   {} → {}",
-        r.candles[0].line,
-        r.candles.last().unwrap().line
-    )
-}

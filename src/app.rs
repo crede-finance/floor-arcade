@@ -1,9 +1,12 @@
 //! Terminal navigation and preferences. An overlay only changes what is
 //! visible. Returning from a receipt or a hint must preserve the draft order.
 use crate::{progress::Progress, sound::Cue, theme::Theme};
-use floor_engine::{
-    Action, Board, LEVELS, Level, Phase, Puzzle, Receipt, Replay, Role, Round, daily,
+use floor_arcade::{
+    PlayerRole,
+    feedback::{Award, Lights, Scene},
+    sound::{Music, Track},
 };
+use floor_engine::{Action, Board, Level, Phase, Puzzle, Receipt, Replay, Round, daily};
 use std::borrow::Cow;
 use time::Date;
 
@@ -13,26 +16,11 @@ pub const ARCADE: &str = "https://github.com/crede-finance/floor-arcade";
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Page {
     Home,
-    Boards(usize),
     Game,
-    Complete,
 }
-
-/// The title preview and Enter must always refer to the same destination,
-/// including after a saved campaign is complete.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum MenuChoice {
-    Practice,
-    Continue(Level),
-    Bounce,
-    Boards,
-    Daily,
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Overlay {
     Help,
-    Hint,
     Bill,
     Card,
     Quit,
@@ -47,21 +35,24 @@ pub enum Effect {
     Mute,
     Exit,
     Reveal,
+    Delivery(Cue),
 }
 
 pub struct App {
     pub day: Date,
     pub page: Page,
-    pub menu_index: usize,
-    pub filter: Option<Role>,
     pub overlay: Option<Overlay>,
     pub round: Round,
     pub daily: bool,
     pub progress: Progress,
     pub muted: bool,
     pub theme: Option<Theme>,
-    pub music: bool,
+    pub music: Music,
+    pub award: Award,
+    pub lights: Lights,
     pub warning: Option<String>,
+    /// One-key feedback for controls with no visible row of their own.
+    pub notice: Option<String>,
     pub reveal: Option<usize>,
     /// Browsing a day must never count as a pick, a hint or an attempt.
     pub inspect: Option<usize>,
@@ -69,7 +60,6 @@ pub struct App {
     pub wide_terminal: bool,
     /// Study controls belong to the overlay, independent of the draft cursor.
     pub bill_day: Option<usize>,
-    pub shallow_wick: bool,
     pub scroll: usize,
 }
 
@@ -78,21 +68,21 @@ impl App {
         Self {
             day,
             page: Page::Home,
-            menu_index: 0,
-            filter: None,
             overlay: None,
             round: Round::new(Level::Practice.board(0)),
             daily: false,
             muted: mute || progress.muted,
-            music: progress.music != floor_arcade::sound::Music::Off,
+            music: progress.music,
+            award: Award::default(),
+            lights: Lights::default(),
             theme: Some(progress.theme),
             progress,
             warning: None,
+            notice: None,
             reveal: None,
             inspect: None,
             wide_terminal: false,
             bill_day: None,
-            shallow_wick: false,
             scroll: 0,
         }
     }
@@ -103,29 +93,68 @@ impl App {
 
     pub fn start(&mut self, level: Level, is_daily: bool) {
         self.page = Page::Game;
-        self.filter = None;
+        self.notice = None;
+
         self.daily = is_daily;
         self.scroll = 0;
         self.reveal = None;
         self.inspect = None;
         self.bill_day = None;
-        self.shallow_wick = false;
         self.overlay = None;
+        self.award = Award::default();
         self.round = Round::new(if is_daily {
             self.daily_board()
         } else {
             level.board(self.day.to_julian_day() as u32)
         });
+
+        if let Some(key) = self.run_key()
+            && let Some(&(attempts, hints)) = self.progress.runs.get(&key)
+        {
+            self.round.attempts = attempts;
+            self.round.hints = hints;
+        } else if is_daily && self.progress.daily.contains_key(&self.day.to_string()) {
+            // Older saves recorded a solve without its attempt count.
+            self.round.attempts = 1;
+        }
+    }
+
+    pub fn displayed_role(&self) -> PlayerRole {
+        self.round.board.level.role()
+    }
+
+    fn run_key(&self) -> Option<String> {
+        if self.daily {
+            Some(self.day.to_string())
+        } else {
+            self.round.board.level.number().map(|n| n.to_string())
+        }
+    }
+
+    fn act(&mut self, action: Action) -> bool {
+        if self.daily && action == Action::Retry && self.round.score().is_some() {
+            self.start(self.round.board.level, true);
+            return true;
+        }
+        if !self.round.act(action) {
+            return false;
+        }
+        let Some(key) = self.run_key() else {
+            return true;
+        };
+        let run = (self.round.restart_attempts(), self.round.hints);
+        if run == (0, 0) || (!self.daily && self.round.score().is_some()) {
+            self.progress.runs.remove(&key);
+        } else {
+            self.progress.runs.insert(key, run);
+        }
+        true
     }
 
     pub fn card(&self) -> String {
-        self.card_for(self.wide_terminal)
-    }
-
-    pub fn card_for(&self, wide: bool) -> String {
         let campaign = format!("{} / 36 stars", self.progress.total());
         let (title, run) = if self.page != Page::Game {
-            (campaign, "wick-shift".to_owned())
+            (campaign, "floor-arcade".to_owned())
         } else {
             let level = self.round.board.level;
             let score = self.round.score().map_or_else(
@@ -139,14 +168,11 @@ impl App {
                 },
             );
             let run = if self.daily {
-                format!("wick-shift --daily --date {}", self.day)
+                format!("floor-arcade daily --date {}", self.day)
             } else {
-                level.number().map_or_else(
-                    || "wick-shift --practice".into(),
-                    |n| format!("wick-shift --board {n}"),
-                )
+                format!("floor-arcade {}", level.slug())
             };
-            let score = if wide && self.daily {
+            let score = if self.daily {
                 match &self.round.phase {
                     Phase::Result(_) if self.round.score().is_none() => {
                         "Daily challenge  /  Miss".into()
@@ -163,67 +189,54 @@ impl App {
     }
 
     fn record(&mut self) {
-        if let Some(score) = self.round.score() {
-            let best = if self.daily {
-                self.progress.daily.entry(self.day.to_string()).or_default()
-            } else if let Some(n) = self.round.board.level.number() {
-                &mut self.progress.campaign[n - 1]
-            } else {
-                return;
-            };
-            *best = (*best).max(score);
+        self.award = Award::default();
+        let Some(stars) = self.round.score() else {
+            return;
+        };
+        if stars == 0 {
+            self.progress.practiced = true;
         }
-    }
-
-    pub fn next_level(&self) -> Level {
-        self.progress
-            .campaign
-            .iter()
-            .position(|&s| s == 0)
-            .map_or(LEVELS[0], |i| LEVELS[i])
-    }
-
-    pub fn menu_choice(&self) -> MenuChoice {
-        match self.menu_index {
-            1 => MenuChoice::Bounce,
-            2 => MenuChoice::Boards,
-            3 => MenuChoice::Daily,
-            _ if self.progress.total() == 0 => MenuChoice::Practice,
-            _ => MenuChoice::Continue(self.next_level()),
-        }
-    }
-
-    fn advance(&mut self) {
-        let current = self.round.board.level.number().unwrap_or_default();
-        if self.daily {
-            self.page = Page::Home;
-        } else if self.progress.complete() {
-            self.page = Page::Complete;
+        let complete = self.progress.complete();
+        let best = if self.daily {
+            self.progress.daily.entry(self.day.to_string()).or_default()
+        } else if let Some(n) = self.round.board.level.number() {
+            &mut self.progress.campaign[n - 1]
         } else {
-            self.start(
-                LEVELS
-                    .get(current)
-                    .copied()
-                    .unwrap_or_else(|| self.next_level()),
-                false,
-            );
+            return;
+        };
+        let record = stars > *best;
+        *best = (*best).max(stars);
+        self.award = Award {
+            stars,
+            record,
+            complete: !complete && self.progress.complete(),
+            delivery: false,
+        };
+    }
+
+    pub fn track(&self) -> Option<Track> {
+        if self.muted || self.overlay == Some(Overlay::Quit) {
+            return None;
         }
+        self.music.track(match self.page {
+            Page::Home => Track::Menu,
+            Page::Game => Track::WickShift,
+        })
     }
 
-    fn move_cursor(&mut self, current: usize, direction: usize) {
-        let i = (1..=LEVELS.len())
-            .map(|n| (current + n * direction) % LEVELS.len())
-            .find(|&i| self.filter.is_none_or(|role| LEVELS[i].role() == role))
-            .unwrap_or(current);
-        self.page = Page::Boards(i);
-    }
-
-    pub fn menu_music(&self) -> bool {
-        self.page == Page::Home && self.music && !self.muted && self.overlay != Some(Overlay::Quit)
+    pub fn scene(&self) -> Scene {
+        match self.page {
+            Page::Home if self.overlay.is_none() => Scene::Title,
+            Page::Game if self.reveal.is_none() && matches!(self.round.phase, Phase::Result(_)) => {
+                Scene::Result(self.award)
+            }
+            _ => Scene::Quiet,
+        }
     }
 
     pub fn input(&mut self, key: Key) -> Effect {
         use Key::*;
+        self.notice = None;
         // Panels are views of the current plan. Moving between them must keep a pending day.
         if self.overlay != Some(Overlay::Quit) && matches!(key, Char('s')) {
             self.muted = !self.muted;
@@ -238,12 +251,8 @@ impl App {
                     return Effect::None;
                 }
                 Char('j') => {
-                    self.music = !self.music;
-                    self.progress.music = if self.music {
-                        floor_arcade::sound::Music::All
-                    } else {
-                        floor_arcade::sound::Music::Off
-                    };
+                    self.music = self.music.next();
+                    self.progress.music = self.music;
                     return Effect::None;
                 }
                 _ => {}
@@ -252,13 +261,10 @@ impl App {
         if let Some(dialog) = self.overlay {
             match (dialog, key) {
                 (Overlay::Quit, Char('y' | 'q') | Enter) => return Effect::Exit,
-                (Overlay::Hint, Char('h')) if self.round.hints < 3 => {
-                    self.round.act(Action::Hint);
-                }
                 (Overlay::Quit, Char('n') | Escape) => self.overlay = None,
                 (Overlay::Quit, _) => {}
                 (_, Char('q')) => self.overlay = Some(Overlay::Quit),
-                (Overlay::Help | Overlay::Hint, Char('v')) if self.page == Page::Game => {
+                (Overlay::Help, Char('v')) if self.page == Page::Game => {
                     self.overlay = Some(Overlay::Bill);
                     self.scroll = 0;
                 }
@@ -268,23 +274,17 @@ impl App {
                     self.scroll = 0;
                     return self.game_input(key);
                 }
-                (Overlay::Hint | Overlay::Bill, Char('?')) => {
+                (Overlay::Bill, Char('?')) => {
                     self.overlay = Some(Overlay::Help);
                     self.scroll = 0;
                 }
-                (
-                    Overlay::Help | Overlay::Bill | Overlay::Hint,
-                    Char('b' | 'm' | 'p' | 'd' | 'c' | 'r'),
-                ) => {
+                (Overlay::Help | Overlay::Bill, Char('b' | 'm' | 'p' | 'd' | 'c' | 'r')) => {
                     self.overlay = None;
                     self.scroll = 0;
                     return self.input(key);
                 }
                 (Overlay::Bill, Up | Down) if self.wide_terminal => {
                     self.move_bill_day(matches!(key, Down));
-                }
-                (Overlay::Help, Up | Down) if self.wide_terminal => {
-                    self.shallow_wick = !self.shallow_wick;
                 }
                 (_, Down) => self.scroll += 1,
                 (_, Up) => self.scroll = self.scroll.saturating_sub(1),
@@ -296,8 +296,10 @@ impl App {
             return Effect::None;
         }
         self.bill_day = None;
-        self.shallow_wick = false;
-        if self.reveal.take().is_some() && !matches!(key, Char('q' | 'c' | '1'..='7')) {
+        if !matches!(key, Char('1'..='7'))
+            && self.reveal.take().is_some()
+            && !matches!(key, Char('q' | 'c'))
+        {
             return self.result_cue();
         }
         match key {
@@ -308,49 +310,12 @@ impl App {
                 return Effect::Print;
             }
             Char('m') => self.page = Page::Home,
-            Char('p') => self.start(Level::Practice, false),
-            Char('d') => self.start(Level::Futures, true),
-            Char('b') => {
-                self.filter = None;
-                self.page = Page::Boards(0);
-                self.scroll = 0;
-            }
             Char('?') => {
                 self.overlay = Some(Overlay::Help);
                 self.scroll = 0;
             }
             _ => match self.page {
-                Page::Home => match key {
-                    Up => self.menu_index = (self.menu_index + 3) % 4,
-                    Down => self.menu_index = (self.menu_index + 1) % 4,
-                    Enter => match self.menu_choice() {
-                        MenuChoice::Practice => self.start(Level::Practice, false),
-                        MenuChoice::Continue(level) => self.start(level, false),
-                        MenuChoice::Bounce => self.start(Level::Bounce, false),
-                        MenuChoice::Boards => return self.input(Char('b')),
-                        MenuChoice::Daily => return self.input(Char('d')),
-                    },
-                    Char('1' | 'g') => self.start(LEVELS[0], false),
-                    _ => {}
-                },
-                Page::Complete => self.page = Page::Home,
-                Page::Boards(i) => match key {
-                    Tab => {
-                        self.filter = match self.filter {
-                            None => Some(Role::Borrower),
-                            Some(Role::Borrower) => Some(Role::Trader),
-                            Some(Role::Trader) => Some(Role::Lender),
-                            Some(Role::Lender | Role::Dealer) => None,
-                        };
-                        self.move_cursor(LEVELS.len() - 1, 1);
-                    }
-                    Up | Char('k') => self.move_cursor(i, LEVELS.len() - 1),
-                    Down => self.move_cursor(i, 1),
-                    Enter => self.start(LEVELS[i], false),
-                    Char(n @ '1'..='9') => self.start(LEVELS[n as usize - '1' as usize], false),
-                    Escape => self.page = Page::Home,
-                    _ => {}
-                },
+                Page::Home => {}
                 Page::Game => return self.game_input(key),
             },
         }
@@ -387,7 +352,7 @@ impl App {
         use Key::*;
         let action = match key {
             Enter if self.round.score().is_some() => {
-                self.advance();
+                self.page = Page::Home;
                 return Effect::Play(Cue::Lock);
             }
             Enter => Action::Confirm,
@@ -418,7 +383,7 @@ impl App {
                 return Effect::None;
             }
             Char('h') => {
-                self.overlay = Some(Overlay::Hint);
+                self.overlay = None;
                 Action::Hint
             }
             Char('v') => {
@@ -427,7 +392,7 @@ impl App {
                 return Effect::None;
             }
             Escape => {
-                self.page = Page::Boards(self.round.board.level.number().unwrap_or(1) - 1);
+                self.page = Page::Home;
                 return Effect::None;
             }
             Down => {
@@ -442,22 +407,42 @@ impl App {
         };
         let submit =
             matches!(action, Action::Confirm) && !matches!(self.round.phase, Phase::Result(_));
-        self.scroll = 0;
-        let draft = |phase: &Phase| match phase {
-            Phase::Arrange(plan) => Some((plan.first, plan.swaps.len())),
+        let swaps = |phase: &Phase| match phase {
+            Phase::Arrange(plan) => Some(plan.swaps.len()),
             _ => None,
         };
-        let before = draft(&self.round.phase);
-        self.round.act(action);
+        let before = swaps(&self.round.phase);
+        if !self.act(action) {
+            if let (Action::Confirm, Phase::Choose(i), Puzzle::Path(tape)) =
+                (action, &self.round.phase, &self.round.board.puzzle)
+            {
+                self.notice = tape.offer_miss(tape.loans[*i]);
+            } else if let (Phase::Arrange(plan), Puzzle::Path(tape)) =
+                (&self.round.phase, &self.round.board.puzzle)
+            {
+                self.notice = match action {
+                    Action::Confirm if plan.first.is_some() => {
+                        Some("Pick a second day or press U to cancel the first pick.")
+                    }
+                    Action::Confirm => Some("Replay needs at least one complete swap."),
+                    Action::Undo => Some("Nothing to undo. Pick a day first."),
+                    Action::Pick(_) if !plan.can_pick(tape) => {
+                        Some("Swap limit reached. Press U to change the last swap.")
+                    }
+                    Action::Pick(_) => Some("That day is outside this week."),
+                    _ => None,
+                }
+                .map(String::from);
+            }
+            return Effect::None;
+        }
+        self.scroll = 0;
+        self.reveal = None;
         match (&self.round.phase, action) {
-            // Confirming half a pair or pressing a number with no swaps
-            // left has no effect on the plan or the day being inspected.
-            (Phase::Arrange(_), Action::Pick(_) | Action::Confirm)
-                if before == draft(&self.round.phase) => {}
             // Completing a pair and cancelling one both clear the first pick.
             // Follow only a newly staged swap, never a previous one.
             (Phase::Arrange(plan), Action::Pick(i))
-                if self.wide_terminal && before.is_some_and(|(_, n)| n < plan.swaps.len()) =>
+                if self.wide_terminal && before.is_some_and(|n| n < plan.swaps.len()) =>
             {
                 self.inspect = Some(i);
             }
@@ -474,6 +459,16 @@ impl App {
                 self.result_cue()
             };
         }
+        // The second pick and a committed undo have inverse motifs. A
+        // cancelled first pick, cursor move or invalid pair cannot play one.
+        if let (Some(old), Some(new)) = (before, swaps(&self.round.phase)) {
+            if new > old {
+                return Effect::Play(Cue::Swap);
+            }
+            if new < old && action == Action::Undo {
+                return Effect::Play(Cue::Undo);
+            }
+        }
         Effect::Play(if action == Action::Confirm {
             Cue::Lock
         } else {
@@ -482,10 +477,10 @@ impl App {
     }
 
     pub fn result_cue(&self) -> Effect {
-        Effect::Play(if self.round.score().is_some() {
-            Cue::Win
-        } else {
-            Cue::Miss
+        Effect::Play(match self.round.score() {
+            Some(0) => Cue::Win,
+            Some(_) => self.award.cue(),
+            None => Cue::Miss,
         })
     }
 }
