@@ -1,213 +1,155 @@
-//! After replay the same market is drawn twice. Both tracks share a single
-//! plot so resizing cannot change the relative position of a wick or bell.
-use super::{
-    Ink::*,
-    Row, Sheet, WIDE, aligned,
-    charts::bounds,
-    plot::{Columns, Plot, Scale, Track},
-};
-use floor_engine::{Finish, Money, Replay};
-
-// Each half needs room for at least five cells per day including the bell.
-const DIVIDER: usize = 4;
+use super::*;
+use floor_engine::{DAYS, Goal, Replay, Tape};
+use strikes::net;
 
 impl Sheet {
-    pub(super) fn comparison(&mut self, r: &Replay, finish: Finish, room: usize) {
-        let bell = bounds(finish);
-        let count = r.candles.len() + usize::from(bell.is_some());
-        let plot = |width, height, paired| Plot {
-            replay: r,
-            columns: Columns::new(width, count),
-            scale: Scale::new(r, bell, height, paired),
-            visible: usize::MAX,
+    pub(super) fn verdict(&mut self, a: &App, reason: Option<&str>, title: &str) {
+        let stars = a.round.score();
+        let grade = match stars {
+            None => "TRY AGAIN".to_string(),
+            Some(0) => "SOLVED".into(),
+            Some(s) => format!("{} {}  {s}/3", "SOLVED", "*".repeat(s as usize)),
         };
-        let panel = (self.width - DIVIDER) / 2;
-        if self.width >= WIDE && room >= 11 {
-            // Reserve two headings, a three-line bill and a two-line recap.
-            let spacious = room >= 16;
-            let height = (room - 7 - 2 * usize::from(spacious)).min(16);
-            let market = plot(panel, height, true);
-            self.side_by_side(&market, panel, spacious);
-            return;
-        }
-
-        // Short, narrow panes retain the price trace and both exact costs.
-        let bill = costs(r);
-        let space = room.saturating_sub(bill.len());
-        if space >= 11 {
-            let market = plot(self.width, ((space - 3) / 2).min(16), true);
-            self.rows.push(market.days());
-            for track in [Track::Margin, Track::Floor] {
-                self.rows.push(heading(r, track, self.width));
-                self.rows.extend(market.candles(track));
-            }
-        } else if space >= 5 {
-            let market = plot(self.width, space - 1, false);
-            self.rows.push(market.days());
-            self.rows.extend(market.trace(None));
-        }
-        self.rows.extend(bill);
-    }
-
-    fn side_by_side(&mut self, plot: &Plot<'_>, width: usize, spacious: bool) {
-        let r = plot.replay;
-        if spacious {
-            self.space();
-        }
-        // Any odd cell belongs in the divider. Equal column widths keep both
-        // copies of the market on the same day boundaries.
-        let separator = self.width - width * 2;
-        let margin = plot.loan_panel(Track::Margin, width);
-        let floor = plot.loan_panel(Track::Floor, width);
-        self.join(width, separator, margin, floor);
-        if spacious {
-            self.space();
-        }
-        self.line(Dim, "─".repeat(self.width));
-        let recap = movement(r).unwrap_or_else(|| {
-            let i = r.critical_day();
-            format!(
-                "Closest low on day {}   {} above the sale line",
-                i + 1,
-                r.candles[i].clearance()
-            )
-        });
         self.split(
-            (
-                Net,
-                format!(
-                    "{} TOKENS   /   SAME {} DAYS",
-                    r.loan.tokens,
-                    r.candles.len()
-                ),
-            ),
-            (Win, recap),
+            (Heading, title.into()),
+            (if reason.is_some() { Alert } else { Win }, grade),
         );
-    }
-}
-
-impl Plot<'_> {
-    fn loan_panel(&self, track: Track, width: usize) -> Vec<Row> {
-        let r = self.replay;
-        let mut rows = vec![heading(r, track, width), self.days()];
-        rows.extend(self.candles(track));
-        rows.push(vec![(Dim, "─".repeat(width))]);
-        let (amount, outcome) = match track {
-            Track::Margin => (r.margin_interest(), margin_outcome(r)),
-            Track::Floor => (
-                r.cost(),
-                format!(
-                    "Held to ${}. Premium {} and put payout {}.",
-                    r.price,
-                    r.loan.premium,
-                    r.loan.payout(r.price)
-                ),
-            ),
-        };
-        rows.push(aligned(
-            width,
-            (Heading, "Financing cost".into()),
-            (Bright, amount.to_string()),
-        ));
-        rows.push(vec![(Body, outcome)]);
-        rows
-    }
-
-    fn days(&self) -> Row {
-        self.columns.row("DAY", |i, width| {
-            let text = if i == self.replay.candles.len() {
-                "BELL".to_owned()
-            } else {
-                (i + 1).to_string()
-            };
-            vec![(Heading, format!("{text:^width$}"))]
-        })
-    }
-}
-
-fn heading(r: &Replay, track: Track, width: usize) -> Row {
-    let (label, status) = match track {
-        Track::Margin => (
-            " MODEL MARGIN ",
-            r.sale.map_or_else(
-                || {
-                    format!(
-                        "Held to expiry   D{} line {}",
-                        r.candles.len(),
-                        r.candles.last().expect("replay has days").line
-                    )
-                },
-                |i| {
-                    format!(
-                        "D{} low ${}   X {}   ░ After sale",
-                        i + 1,
-                        r.candles[i].low,
-                        r.candles[i].line
-                    )
-                },
-            ),
-        ),
-        Track::Floor => (
-            " FLOOR LOAN ",
-            format!("Held to ${}   ═ Strike ${}", r.price, r.loan.strike),
-        ),
-    };
-    aligned(width, (Selected, label.into()), (Heading, status))
-}
-
-fn margin_outcome(r: &Replay) -> String {
-    r.sale.map_or_else(
-        || format!("Held to expiry at ${}", r.price),
-        |i| {
-            format!(
-                "D{} sold at {} → ${} close",
-                i + 1,
-                r.candles[i].line,
-                r.candles[i].close
-            )
-        },
-    )
-}
-
-/// The price change after a sale is separate from the financing cost.
-fn movement(r: &Replay) -> Option<String> {
-    r.missed_move().map(|delta| {
-        if delta >= Money::ZERO {
-            format!("Lost rebound {delta}")
-        } else {
-            format!("Avoided decline {}", Money::ZERO - delta)
+        if let Some(reason) = reason {
+            self.para(Alert, reason)
         }
-    })
-}
-
-/// The loan desk and stacked comparison share the same compact receipt.
-pub(super) fn costs(r: &Replay) -> Vec<Row> {
-    let mut rows = vec![
-        vec![(Net, "LOAN     FINANCING COST     OUTCOME".into())],
-        vec![(
-            Heading,
-            format!(
-                "Margin   {:<19}{}",
-                r.margin_interest().to_string(),
-                margin_outcome(r)
-            ),
-        )],
-        vec![(
-            Bright,
-            format!(
-                "Floor    {:<19}Put {} at ${}   Premium {}",
-                r.cost().to_string(),
-                r.loan.payout(r.price),
-                r.price,
-                r.loan.premium
-            ),
-        )],
-    ];
-    if let Some(move_text) = movement(r) {
-        rows.push(vec![(
-            Heading,
-            format!("         {move_text} on {} tokens", r.loan.tokens),
-        )]);
+        self.controls = if stars.is_some() {
+            "Enter continue   R replay   V bill   C card"
+        } else {
+            "R retry   V bill   M menu"
+        }
+        .into();
     }
-    rows
+    pub(super) fn comparison(&mut self, a: &App, t: &Tape, r: &Replay) {
+        let l = r.loan;
+        let title = if t.loans.len() > 1 {
+            "STEP 3 OF 3   WHAT HAPPENED"
+        } else {
+            "WHAT HAPPENED"
+        };
+        let running = a.reveal.is_some();
+        if running {
+            self.rule(title);
+            self.line(Net, "Watch for a touch of the sale line.");
+            self.controls = "Enter skip replay".into()
+        } else {
+            self.verdict(a, r.miss.as_deref(), title);
+            if r.miss.is_none() {
+                self.para(
+                    Win,
+                    if t.goal == Goal::Bounce {
+                        "Solved. The ordinary loan sold before the recovery."
+                    } else if t.loans.len() == 1 {
+                        "Solved. Both loans kept your tokens."
+                    } else if a.round.score() == Some(1) {
+                        "Solved. Try a better offer or fewer swaps for more stars."
+                    } else {
+                        "Solved. Both loans kept your tokens. You chose the best offer."
+                    },
+                );
+            }
+        }
+        let show = |s: &mut Sheet| {
+            if running {
+                return;
+            }
+            let i = r.critical_day();
+            s.para(
+                Body,
+                &if r.sale.is_some() {
+                    format!(
+                        "Ordinary loan sold on day {} at {}.",
+                        i + 1,
+                        usd(r.candles[i].line)
+                    )
+                } else {
+                    format!(
+                        "Ordinary loan survived. Day {} was {} above the line.",
+                        i + 1,
+                        usd(r.gap())
+                    )
+                },
+            );
+            if t.goal == Goal::Bounce {
+                if r.sale.is_some() {
+                    s.para(
+                        Net,
+                        &format!("Stock rose to ${}. The borrower missed that gain.", r.price),
+                    );
+                }
+                return;
+            }
+            if t.loans.len() == 1 || s.height >= 26 {
+                s.para(Net, "Floor cannot sell early, in any order of days.");
+            }
+            if a.round.board.level == floor_engine::Level::Practice {
+                return;
+            }
+            s.gap();
+            s.rule(&format!("YOUR FLOOR LOAN   /   FINAL PRICE ${}", r.price));
+            let paid = l.payout(r.price);
+            s.line(
+                Body,
+                format!(
+                    "Interest {}   +   put cost {}",
+                    usd(l.interest(DAYS)),
+                    usd(l.premium)
+                ),
+            );
+            s.para(
+                Body,
+                &format!(
+                    "Put paid {}. Price ended {} ${}.",
+                    usd(paid),
+                    if r.price < l.strike {
+                        "below"
+                    } else if r.price == l.strike {
+                        "at"
+                    } else {
+                        "above"
+                    },
+                    l.strike
+                ),
+            );
+            s.line(Bright, format!("You {}", strikes::outcome(r.cost())));
+            if let Some((low, high)) = charts::bounds(t.finish) {
+                let alt = if r.price == low { high } else { low };
+                let best = matches!(&a.round.phase,floor_engine::Phase::Result(floor_engine::Receipt::Path{best,..}) if best.cost==r.scoring_cost && t.offer_miss(l).is_none());
+                s.para(
+                    Heading,
+                    &format!(
+                        "At ${alt} you would {}. Average {}{}.",
+                        strikes::outcome(l.financing_cost(alt)),
+                        net(r.scoring_cost),
+                        if best { ", the best" } else { "" }
+                    ),
+                );
+            }
+        };
+        let chart = |s: &mut Sheet, h| s.week(r, t, None, Some(a.reveal.unwrap_or(usize::MAX)), h);
+        if self.width >= WIDE {
+            self.gap();
+            self.columns(57, self.remaining(), |left, right| {
+                chart(left, (left.height - 6).clamp(5, 15));
+                show(right)
+            });
+        } else {
+            let mut bill = Sheet {
+                width: self.width,
+                height: self.height,
+                ..Default::default()
+            };
+            show(&mut bill);
+            let h = self
+                .remaining()
+                .saturating_sub(bill.rows.len() + 4)
+                .clamp(5, 12);
+            chart(self, h);
+            self.rows.extend(bill.rows)
+        }
+    }
 }

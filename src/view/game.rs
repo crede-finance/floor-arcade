@@ -1,230 +1,5 @@
-use super::{App, Ink::*, Sheet, WIDE, charts::View};
-use floor_engine::{Choice, Desk, Finish, Level, Phase, Plan, Puzzle, Receipt, Replay, Tape};
-
-impl Sheet {
-    pub(super) fn game(&mut self, app: &App) {
-        let round = &app.round;
-        let board = &round.board;
-        let level = board.level;
-        if self.width >= WIDE && matches!(round.phase, Phase::Result(_)) && self.wide_stage(app) {
-            return;
-        }
-        self.split(
-            (Heading, super::board_name(app)),
-            (Dim, level.role().name().into()),
-        );
-        self.gap();
-        let wide = self.width >= WIDE;
-        match (&board.puzzle, &round.phase) {
-            (Puzzle::Path(tape), Phase::Choose(i)) => {
-                self.offers(tape, *i);
-            }
-            (Puzzle::Decision(desk), Phase::Choose(i)) => {
-                self.decisions(board.objective, *desk, *i)
-            }
-            (Puzzle::Path(tape), Phase::Arrange(plan)) => self.plan(app, tape, plan),
-            (_, Phase::Result(receipt)) => self.result(app, receipt),
-            (Puzzle::Decision(_), Phase::Arrange(_)) => {
-                unreachable!("desk choices have no price path")
-            }
-        }
-    }
-
-    fn result(&mut self, app: &App, receipt: &Receipt) {
-        let board = &app.round.board;
-        if let Some(count) = app.reveal
-            && let Receipt::Path { replay, .. } = receipt
-        {
-            self.replaying(app, replay, count);
-            return;
-        }
-        let won = app.round.score();
-        if let Some(stars) = won {
-            let (title, score) = if stars == 0 {
-                (" PRACTICE SOLVED! ", "Ready for board 1".into())
-            } else {
-                (
-                    " PUZZLE SOLVED! ",
-                    format!(
-                        "{}{}   {stars} / 3 stars",
-                        "*".repeat(stars as usize),
-                        "·".repeat(3 - stars as usize)
-                    ),
-                )
-            };
-            self.split((Selected, title.into()), (Win, score));
-        } else {
-            let reason = receipt.miss().unwrap_or_default();
-            if reason.chars().count() + 7 <= self.width {
-                self.rows.push(vec![
-                    (Selected, " MISS ".into()),
-                    (Alert, format!(" {reason}")),
-                ]);
-            } else {
-                self.para(Alert, &format!("MISS   {reason}"));
-            }
-        }
-        let chart_at = self.rows.len();
-        match receipt {
-            Receipt::Path {
-                replay: r,
-                swaps,
-                best,
-            } => {
-                if board.level == Level::Practice {
-                    self.inspect(r, r.critical_day(), false);
-                } else {
-                    if let Puzzle::Path(t) = &board.puzzle
-                        && let Finish::Bell { low, high, .. } = t.finish
-                    {
-                        self.line(
-                            Heading,
-                            format!(
-                                "BELL ${}   Financing cost   ${low} {} / ${high} {}",
-                                r.price,
-                                r.loan.financing_cost(low),
-                                r.loan.financing_cost(high)
-                            ),
-                        );
-                    }
-                    if won.is_some() {
-                        self.line(
-                            Dim,
-                            format!(
-                                "Swaps {swaps}   Best financing cost {} in {} swap{}",
-                                best.cost,
-                                best.swaps,
-                                if best.swaps == 1 { "" } else { "s" }
-                            ),
-                        );
-                    }
-                }
-            }
-            Receipt::Decision(report) => {
-                self.gap();
-                if !report.notes.is_empty() {
-                    let label = match board.level {
-                        Level::Headroom => "BORROWER   /   AT EXPIRY",
-                        Level::Credit if report.clearing().is_some() => {
-                            "AFTER THE SALE   /   LATE PUT"
-                        }
-                        Level::Credit => "FUNDING CHECK",
-                        Level::BuyBack => "BORROWER   /   TOKENS AND CASH",
-                        _ => "AUCTION   /   STILL LISTED",
-                    };
-                    if report.clearing().is_none() {
-                        self.panel(
-                            label,
-                            report
-                                .notes
-                                .iter()
-                                .map(|line| vec![(Body, line.clone())])
-                                .collect(),
-                        );
-                    } else {
-                        self.rule(label);
-                        for note in &report.notes {
-                            self.para(Body, note);
-                        }
-                    }
-                }
-                if won.is_some() && !report.efficient {
-                    self.line(Heading, "Cash target met. A cheaper loan was available.");
-                }
-            }
-        }
-        self.gap();
-        if matches!(receipt, Receipt::Path { .. }) {
-            self.line(Heading, "Floor keeps the same bill in any order.");
-        }
-        if won.is_some() {
-            self.para(Body, board.lesson);
-            if self.height >= 30 {
-                self.line(
-                    Dim,
-                    format!(
-                        "Attempts {}   Hints {}   ? scoring   V details",
-                        app.round.attempts, app.round.hints
-                    ),
-                );
-            }
-            self.controls = if app.progress.complete() && !app.daily {
-                "Enter finish campaign   R replay   C print   V bill"
-            } else {
-                "Enter continue   R replay   C print   V bill"
-            }
-            .into();
-        } else {
-            self.goal(board.objective);
-            let picks = match &board.puzzle {
-                Puzzle::Path(tape) if tape.loans.len() > 1 => "pick strike",
-                Puzzle::Path(_) => "pick day",
-                Puzzle::Decision(_) => "choose",
-            };
-            self.controls = format!("Number keys {picks}   Enter retry   H hint   V bill");
-        }
-        if let Receipt::Decision(report) = receipt
-            && let Some(sale) = report.clearing()
-        {
-            let room = self.remaining();
-            let text = self.rows.split_off(chart_at);
-            self.recovery_panel(sale, room);
-            self.rows.extend(text);
-        }
-        if let Receipt::Path { replay, .. } = receipt
-            && let Puzzle::Path(tape) = &board.puzzle
-        {
-            let room = self.remaining();
-            let receipt = self.rows.split_off(chart_at);
-            if board.level == Level::Practice {
-                self.path(replay, View::Review, tape.finish, room);
-            } else {
-                self.comparison(replay, tape.finish, room);
-            }
-            self.rows.extend(receipt);
-        }
-    }
-
-    fn replaying(&mut self, app: &App, r: &Replay, count: usize) {
-        let Puzzle::Path(tape) = &app.round.board.puzzle else {
-            unreachable!()
-        };
-        let n = r.candles.len();
-        let title = match tape.finish {
-            Finish::Bell { .. } if count == n => {
-                "CLOSING BELL   /   Awaiting the last print ...".to_owned()
-            }
-            Finish::Bell { .. } if count > n => format!(
-                "CLOSING BELL   /   ${}    Put {}",
-                r.price,
-                r.loan.payout(r.price)
-            ),
-            _ => format!("REPLAY   /   DAY {count} OF {n}"),
-        };
-        self.split((Heading, title), (Dim, "Follow the lows".into()));
-        self.gap();
-        self.path(
-            r,
-            View::Replay(count),
-            tape.finish,
-            self.remaining().saturating_sub(2),
-        );
-        let status = r.sale.filter(|&day| count > day).map_or_else(
-            || "MARGIN   Holding all 50 tokens".to_owned(),
-            |day| {
-                format!(
-                    "MARGIN   X  Sold D{} at {} on a ${} low",
-                    day + 1,
-                    r.candles[day].line,
-                    r.candles[day].low
-                )
-            },
-        );
-        self.line(Heading, status);
-        self.line(Net, "FLOOR    Same bill in any order.");
-        self.controls = "Enter skip replay".into();
-    }
-}
+use super::*;
+use floor_engine::{auction::Auction, *};
 pub(super) fn below_minimum(market: Auction) -> String {
     format!(
         "Below minimum of {}",
@@ -246,6 +21,38 @@ pub(super) fn choice_keys(enabled: &[usize]) -> String {
 }
 
 impl Sheet {
+    pub(super) fn game(&mut self, a: &App) {
+        let round = &a.round;
+        let puzzle = &round.board.puzzle;
+        match (&round.phase, puzzle) {
+            (Phase::Choose(i), _) => {
+                let enabled = puzzle.available_choices();
+                self.controls = if enabled.len() == 1 {
+                    "Enter confirm".into()
+                } else {
+                    format!("↑↓ or {} choose   Enter confirm", choice_keys(&enabled))
+                };
+                match puzzle {
+                    Puzzle::Path(t) => self.offers(t, *i),
+                    Puzzle::Decision(d) => self.decisions(round.board.objective, *d, *i),
+                }
+            }
+            (Phase::Arrange(p), Puzzle::Path(t)) => self.plan(a, t, p),
+            (Phase::Result(Receipt::Path { replay, .. }), Puzzle::Path(t)) => {
+                self.comparison(a, t, replay)
+            }
+            (Phase::Result(Receipt::Decision(report)), Puzzle::Decision(d)) => {
+                self.receipt(a, *d, report)
+            }
+            _ => unreachable!(),
+        }
+        if round.step_hint > 0 && !matches!(round.phase, Phase::Result(_)) {
+            self.para(
+                Heading,
+                &format!("HINT {}   {}", round.step_hint, round.hint()),
+            );
+        }
+    }
     fn decisions(&mut self, goal: &str, d: Desk, index: usize) {
         self.goal(goal);
         let choices = d.choices();
@@ -362,7 +169,89 @@ impl Sheet {
             );
         }
     }
+    fn receipt(&mut self, a: &App, d: Desk, r: &Report) {
+        self.verdict(a, r.miss.as_deref(), "WHAT HAPPENED");
+        self.gap();
+        match r.outcome {
+            DeskOutcome::Sold(c) | DeskOutcome::Funded { clearing: c, .. } => {
+                let m = c.market;
+                let paid = m.resolve(c.sale);
+                self.para(
+                    Heading,
+                    &format!(
+                        "Sale {} x {} tokens = {}.",
+                        usd(c.unit_price()),
+                        m.loan.tokens,
+                        usd(c.sale.price)
+                    ),
+                );
+                self.para(
+                    Body,
+                    &format!(
+                        "{} sale + {} put. You received {}.",
+                        usd(c.sale.price),
+                        usd(m.put),
+                        usd(paid.vault)
+                    ),
+                );
+                if d == Desk::Storm {
+                    if r.miss.is_none() {
+                        self.line(
+                            Bright,
+                            format!(
+                                "You lost {} of the {} you lent.",
+                                usd(paid.principal_loss),
+                                usd(m.loan.principal)
+                            ),
+                        )
+                    }
+                } else {
+                    self.line(
+                        Bright,
+                        format!(
+                            "Owed {}. The borrower gets {}.",
+                            usd(m.loan.due()),
+                            usd(paid.surplus)
+                        ),
+                    )
+                }
+            }
+            DeskOutcome::Borrowed { loan, finish, .. } => {
+                self.line(
+                    Body,
+                    format!("Cash today {}. Final price ${finish}.", usd(loan.cash())),
+                );
+                self.para(
+                    Heading,
+                    &format!(
+                        "{} interest + {} put cost - {} paid. You {}.",
+                        usd(loan.interest(DAYS)),
+                        usd(loan.premium),
+                        usd(loan.payout(finish)),
+                        strikes::outcome(loan.financing_cost(finish))
+                    ),
+                );
+            }
+            DeskOutcome::Repaid { loan, put } => self.para(
+                Heading,
+                &format!(
+                    "{} due - {} put = {} spent.",
+                    usd(loan.due()),
+                    usd(put),
+                    usd(d.repay_cost())
+                ),
+            ),
+            DeskOutcome::Rebuy {
+                purchase: Some(p), ..
+            } => self.line(
+                Heading,
+                format!("You spent {} and kept your tokens.", usd(p)),
+            ),
+            _ => {}
+        }
+        if r.miss.is_none() && d != Desk::Storm {
+            self.gap();
+            self.para(Net, a.round.board.lesson)
+        }
+    }
 }
-use super::usd;
-use super::{bidding, strikes};
-use floor_engine::auction::Auction;

@@ -8,87 +8,32 @@ use floor_engine::{
 };
 
 impl Sheet {
-    pub(super) fn desk_receipt(&mut self, app: &App, desk: Desk, report: &Report, bill: bool) {
+    pub(super) fn desk_receipt(&mut self, app: &App, desk: Desk, report: &Report) {
         use DeskOutcome::*;
-        let (stage, reason) = match report.outcome {
-            Listed { .. } => (
-                "DUTCH AUCTION   /   STILL LISTED",
-                "Both buyers bid below the minimum ask. No sale took place.".into(),
-            ),
-            Sold(c) if desk == Desk::Storm => {
-                let loss = c.market.resolve(c.sale).principal_loss;
-                (
-                    "DUTCH AUCTION   /   SIMULATED USDC",
-                    format!(
-                        "The vault lost {} of principal. The target was $700.",
-                        usd(loss)
-                    ),
-                )
-            }
-            Sold(_) => (
-                "DUTCH AUCTION   /   SIMULATED USDC",
-                report.miss.clone().unwrap_or_default(),
-            ),
-            Rebuy { purchase, .. } => (
-                "AFTER DEFAULT",
-                match purchase {
-                    Some(outlay) => format!(
-                        "You kept the tokens and exceeded the budget by {}.",
-                        dollars(outlay - Money::dollars(5000))
-                    ),
-                    None => "Your rival bought the entire lot. You have no tokens.".into(),
-                },
-            ),
-            Repaid { loan, put } => (
-                "REPAID IN GRACE",
-                format!(
-                    "You kept the tokens and exceeded the budget by {}.",
-                    dollars(loan.due() - put - Money::dollars(5000))
-                ),
-            ),
-            Unfunded { loan, available } => (
-                "FUNDING CHECK",
-                format!(
-                    "Only {available} of the {} required puts were available.",
-                    loan.tokens
-                ),
-            ),
-            Funded { .. } => (
-                "LATE PUT   /   SIMULATED USDC",
-                "The vault was short at sale. The put had not paid yet.".into(),
-            ),
-            Borrowed { loan, target, .. } => (
-                "AFTER EXPIRY",
-                format!(
-                    "Cash today missed the {} target by {}.",
-                    usd(target),
-                    dollars(target - loan.cash())
-                ),
-            ),
+        let stage = match report.outcome {
+            Listed { .. } => "DUTCH AUCTION   /   STILL LISTED",
+            Sold(_) => "DUTCH AUCTION   /   SIMULATED USDC",
+            Rebuy { .. } => "AFTER DEFAULT",
+            Repaid { .. } => "REPAID IN GRACE",
+            Unfunded { .. } => "PUTS AVAILABLE",
+            Funded { .. } => "LATE PUT   /   SIMULATED USDC",
+            Borrowed { .. } => "AFTER EXPIRY",
         };
-        self.caption(
-            if bill { "LOAN DESK" } else { "RESULT" },
-            board_name(app),
-            stage,
-        );
-        let lead = if bill {
-            let loan = report.loan();
-            let label = if matches!(report.outcome, Unfunded { .. }) {
-                "REQUESTED"
-            } else {
-                "AT FUNDING"
-            };
-            let terms = format!(
-                "Principal {}    Premium {}    Cash today {}    Strike ${}    7 days at 10% APR",
-                usd(loan.principal),
-                usd(loan.premium),
-                usd(loan.cash()),
-                loan.strike
-            );
-            badge(label, terms, Heading)
+        self.caption("LOAN VIEW", board_name(app), stage);
+        let loan = report.loan();
+        let label = if matches!(report.outcome, Unfunded { .. }) {
+            "REQUESTED"
         } else {
-            self.grade(app, reason)
+            funding_label(app)
         };
+        let terms = format!(
+            "Amount borrowed {}  Put cost {}  Cash {}  Put strike ${}  7 days at 10% APR",
+            usd(loan.principal),
+            usd(loan.premium),
+            usd(loan.cash()),
+            loan.strike
+        );
+        let lead = badge(label, terms, Heading);
         self.spread(Some(lead), |l, r| match report.outcome {
             Sold(c) => {
                 l.sale_cash(c);
@@ -115,7 +60,7 @@ impl Sheet {
                 l.space();
                 l.amount(
                     "Lowest ask",
-                    format!("{} per token", market.unit_ask(market.curve.seconds())),
+                    format!("{} per token", usd(market.unit_ask(market.curve.seconds()))),
                 );
                 l.amount(
                     "Rival limit",
@@ -128,16 +73,20 @@ impl Sheet {
                 l.section("YOUR DECISION", "6 HOURS OF GRACE");
                 l.space();
                 l.events(&[
-                    ("EXPIRY", "The loan is due", "Principal plus interest."),
+                    (
+                        "EXPIRY",
+                        "The loan is due",
+                        "Amount borrowed plus interest.",
+                    ),
                     (
                         "IN GRACE",
                         "You repay the entire bill",
-                        "Your collateral is released.",
+                        "You get your tokens back.",
                     ),
                     (
                         "AFTERWARD",
-                        "Claim the paid put",
-                        "The payout reduces your net outlay.",
+                        "Collect the put payment",
+                        "The payment reduces what you spend.",
                     ),
                 ]);
                 l.pad_to(14);
@@ -147,10 +96,7 @@ impl Sheet {
                 r.repayment_cash(loan, put);
             }
             Unfunded { loan, available } => {
-                l.section(
-                    "INCOMPLETE COVER",
-                    format!("{} PRINCIPAL", usd(loan.principal)),
-                );
+                l.section("TOO FEW PUTS", format!("{} REQUESTED", usd(loan.principal)));
                 l.space();
                 for i in 0..5 {
                     l.space();
@@ -177,7 +123,7 @@ impl Sheet {
                     format!("{} missing", loan.tokens - available),
                     Alert,
                 );
-                r.section("BEFORE FUNDING", format!("${} STRIKE", loan.strike));
+                r.section("BEFORE YOU LEND", format!("${} PUT STRIKE", loan.strike));
                 r.space();
                 r.events(&[
                     (
@@ -199,7 +145,7 @@ impl Sheet {
                 r.pad_to(14);
                 r.separator();
                 r.space();
-                r.total("PRINCIPAL ADVANCED", "$0", Bright);
+                r.total("AMOUNT BORROWED", "$0", Bright);
             }
             Borrowed {
                 loan,
@@ -207,14 +153,14 @@ impl Sheet {
                 target,
             } => {
                 l.section(
-                    "AT FUNDING",
-                    format!("{} TOKENS   /   ${} STRIKE", loan.tokens, loan.strike),
+                    "WHEN YOU BORROWED",
+                    format!("{} TOKENS   /   ${} PUT STRIKE", loan.tokens, loan.strike),
                 );
                 l.space();
                 l.cap(loan);
                 l.space();
-                l.amount("Borrowed principal", dollars(loan.principal));
-                l.amount("− Full premium", dollars(loan.premium));
+                l.amount("Amount borrowed", dollars(loan.principal));
+                l.amount("− Put cost", dollars(loan.premium));
                 l.space();
                 l.total("CASH TODAY", dollars(loan.cash()), Bright);
                 l.space();
@@ -230,52 +176,16 @@ impl Sheet {
                 r.loan_cost(loan, finish);
             }
         });
-        if bill {
-            let note = match report.outcome {
-                Unfunded { .. } => "These terms were quoted. No money changed hands.",
-                Borrowed { .. } => "Financing cost = interest + premium − put payout.",
-                Repaid { .. } => "Repayment returns the collateral. Claim the paid put afterward.",
-                Sold(_) | Rebuy { .. } | Funded { .. } | Listed { .. } => {
-                    "Principal loss excludes unpaid interest."
-                }
-            };
-            self.split((Net, note.into()), (Net, FLOOR.into()));
-            self.controls = "[ENTER] return    [?] field guide".into();
-            return;
-        }
-        if app.round.score().is_some() {
-            self.line(
-                Heading,
-                if report.efficient {
-                    app.round.board.lesson
-                } else {
-                    "Cash target met. A cheaper loan was available."
-                },
-            );
-        } else if let Some(c) = report.clearing()
-            && desk == Desk::Storm
-        {
-            let rec = c.market.resolve(c.sale);
-            self.end_note(
-                format!(
-                    "Total shortfall   {}   =   {} principal  +  {} interest",
-                    dollars(rec.principal_loss + rec.missed_interest),
-                    usd(rec.principal_loss),
-                    dollars(rec.missed_interest)
-                ),
-                "ONLY PRINCIPAL COUNTS",
-            );
-        } else {
-            self.line(Heading, app.round.board.objective);
-        }
-        self.result_keys(
-            app,
-            if matches!(desk, Desk::Headroom | Desk::Credit) {
-                "[1–3] choose"
-            } else {
-                "[1–5] choose"
-            },
-        );
+        let note = match report.outcome {
+            Unfunded { .. } => "These terms were quoted. No money changed hands.",
+            Borrowed { .. } => "Loan cost = interest + put cost − put payout.",
+            Repaid { .. } => "Repay to get the tokens back. Collect the put payment afterward.",
+            Sold(_) | Rebuy { .. } | Funded { .. } | Listed { .. } => {
+                "Loan loss excludes unpaid interest."
+            }
+        };
+        self.split((Net, note.into()), (Net, FLOOR.into()));
+        self.controls = "[ENTER] return    [?] field guide".into();
     }
 
     fn sale_cash(&mut self, c: Clearing) {
@@ -291,7 +201,7 @@ impl Sheet {
         self.section("WHEN THE LOT SOLD", when);
         self.space();
         self.amount(
-            format!("{} tokens × {}", loan.tokens, c.unit_price()),
+            format!("{} tokens × {}", loan.tokens, usd(c.unit_price())),
             usd(c.sale.price),
         );
         self.amount("+ Put available at sale", usd(market.put));
@@ -299,19 +209,16 @@ impl Sheet {
             self.amount("− Borrower surplus", usd(rec.surplus));
         }
         self.separator();
-        self.total("CASH TO VAULT", usd(rec.vault), Bright);
+        self.total("PAID TO THE LENDING VAULT", usd(rec.vault), Bright);
         self.space();
         let recovered = loan.principal - rec.principal_loss;
         self.meter(share(self.width, recovered, loan.principal), Up, Line);
-        self.split(
-            (Net, "Repaid principal".into()),
-            (Net, "Missing principal".into()),
-        );
+        self.split((Net, "Loan repaid".into()), (Net, "Loan unpaid".into()));
         self.space();
-        self.amount("Original principal", usd(loan.principal));
-        self.amount("− Principal repaid", usd(recovered));
+        self.amount("Amount borrowed", usd(loan.principal));
+        self.amount("− Loan repaid", usd(recovered));
         self.total(
-            "PRINCIPAL LOST",
+            "LOAN LOSS",
             usd(rec.principal_loss),
             if rec.principal_loss > Money::ZERO {
                 Alert
@@ -351,11 +258,11 @@ impl Sheet {
         self.space();
         if desk == Desk::Storm {
             self.amount(
-                format!("Strike value   {} × ${}", loan.tokens, loan.strike),
+                format!("Put strike value   {} × ${}", loan.tokens, loan.strike),
                 usd(strike),
             );
-            self.amount("− Principal", usd(loan.principal));
-            self.total("CUSHION ABOVE PRINCIPAL", usd(cushion), Win);
+            self.amount("− Amount borrowed", usd(loan.principal));
+            self.total("CUSHION ABOVE LOAN", usd(cushion), Win);
             self.space();
             self.separator();
             if rec.principal_loss > Money::ZERO {
@@ -372,24 +279,23 @@ impl Sheet {
                      used up the cushion.",
                 );
             } else {
-                self.total("VAULT DUE", dollars(loan.due()), Heading);
+                self.total("OWED", dollars(loan.due()), Heading);
                 self.space();
                 self.para(
                     Win,
-                    "The proceeds covered the entire principal. Only unpaid principal \
-                     counts toward this goal.",
+                    "The sale and put returned everything you lent. Only a loan loss counts toward this goal.",
                 );
             }
         } else {
             self.amount("Sale + paid put", usd(c.sale.price + market.put));
-            self.amount("Vault due", dollars(loan.due()));
-            self.amount("− Vault paid", dollars(rec.vault));
+            self.amount("Owed", dollars(loan.due()));
+            self.amount("− Paid", dollars(rec.vault));
             self.separator();
             self.total("STILL DUE", dollars(loan.due() - rec.vault), Bright);
             self.space();
             self.para(
                 Net,
-                "Repay principal first, then interest. The borrower receives any surplus.",
+                "Repay the loan first, then interest. The borrower receives any surplus.",
             );
         }
     }
@@ -400,14 +306,14 @@ impl Sheet {
         let extra = late.vault - at_sale.vault;
         self.section("IF THE PUT PAYS LATER", "AT +36h");
         self.space();
-        self.amount("Unpaid principal at sale", usd(at_sale.principal_loss));
+        self.amount("Loan loss at sale", usd(at_sale.principal_loss));
         self.amount(
-            "− Late put to principal",
+            "− Late put toward loan",
             usd(at_sale.principal_loss - late.principal_loss),
         );
         self.separator();
         self.total(
-            "PRINCIPAL STILL LOST",
+            "LOAN LOSS LEFT",
             usd(late.principal_loss),
             if late.principal_loss > Money::ZERO {
                 Alert
@@ -431,7 +337,7 @@ impl Sheet {
             (Net, "▒".repeat(after - at)),
             (Line, "░".repeat(self.width - after)),
         ]);
-        self.section("Sale cash       Late put", "Still short");
+        self.section("Sale cash       Late put", "Still owed");
         self.space();
         self.amount("Unpaid interest", usd(late.missed_interest));
         self.total(
@@ -440,22 +346,25 @@ impl Sheet {
             Bright,
         );
         self.separator();
-        self.amount(format!("{} put to vault", usd(late_put)), usd(extra));
+        self.amount(
+            format!("From {} put to lending vault", usd(late_put)),
+            usd(extra),
+        );
         self.amount("Extra to borrower", usd(late.surplus - at_sale.surplus));
         self.space();
         self.line(Win, "Late cash cannot change the amount at sale.");
     }
 
     fn pending(&mut self, market: Auction) {
-        self.section("MARKET HOLDS", "AWAITING BUYER");
+        self.section("MARKET HOLDS", "AWAITING SALE");
         self.space();
-        self.amount("Collateral", format!("{} tokens", market.loan.tokens));
+        self.amount("Tokens", format!("{} tokens", market.loan.tokens));
         self.total("Settled put", usd(market.put), Bright);
         self.space();
         self.separator();
         self.space();
-        self.amount("Vault receipts", "$0");
-        self.amount("Principal outstanding", usd(market.loan.principal));
+        self.amount("Paid to the lending vault", "$0");
+        self.amount("Loan outstanding", usd(market.loan.principal));
         self.space();
         self.total("REALIZED LOSS", "None booked", Win);
         self.space();
@@ -464,21 +373,21 @@ impl Sheet {
         self.para(
             Body,
             "The lot stays listed at the minimum ask. The put cash cannot move \
-             to the vault before a sale.",
+             to the lending vault before a sale.",
         );
     }
 
     fn repayment_cash(&mut self, loan: Loan, put: Money) {
         self.section("BORROWER CASH FLOW", "NO AUCTION");
         self.space();
-        self.amount("Principal", dollars(loan.principal));
+        self.amount("Amount borrowed", dollars(loan.principal));
         self.amount("+ Interest", dollars(loan.interest(DAYS)));
         self.separator();
         self.total("CASH NEEDED UP FRONT", dollars(loan.due()), Bright);
         self.space();
         self.amount("− Put proceeds", dollars(put));
         self.space();
-        self.total("NET OUTLAY", dollars(loan.due() - put), Bright);
+        self.total("YOU SPEND IN TOTAL", dollars(loan.due() - put), Bright);
         self.amount("Budget", "$5,000.00");
         self.separator();
         self.total(
@@ -490,7 +399,7 @@ impl Sheet {
         self.space();
         self.para(
             Net,
-            "If you default instead, another buyer may take the whole lot.",
+            "If you default instead, a dealer may take the whole lot.",
         );
     }
 
@@ -508,7 +417,7 @@ impl Sheet {
                 "− Borrower surplus",
                 dollars(c.market.resolve(c.sale).surplus),
             );
-            self.total("NET OUTLAY", dollars(outlay), Bright);
+            self.total("YOU SPEND IN TOTAL", dollars(outlay), Bright);
             self.space();
             self.amount("Saved against repayment", dollars(repay - outlay));
             self.amount("Budget", "$5,000.00");
@@ -529,7 +438,7 @@ impl Sheet {
     fn loan_cost(&mut self, loan: Loan, finish: i32) {
         self.section("AT EXPIRY", format!("TOKEN PRICE   ${finish}"));
         self.space();
-        self.amount("Principal", dollars(loan.principal));
+        self.amount("Amount borrowed", dollars(loan.principal));
         self.amount("+ Interest", dollars(loan.interest(DAYS)));
         self.space();
         self.total("REPAYMENT DUE", dollars(loan.due()), Bright);
@@ -537,14 +446,17 @@ impl Sheet {
         self.separator();
         self.space();
         self.amount("Interest", dollars(loan.interest(DAYS)));
-        self.amount("+ Premium", dollars(loan.premium));
+        self.amount("+ Put cost", dollars(loan.premium));
         self.amount("− Put payout", dollars(loan.payout(finish)));
         self.space();
         self.separator();
         self.space();
         self.total(
-            "FINANCING COST",
-            dollars(loan.financing_cost(finish)),
+            "LOAN COST",
+            format!(
+                "You {}",
+                crate::view::strikes::outcome(loan.financing_cost(finish))
+            ),
             Bright,
         );
     }

@@ -240,7 +240,10 @@ impl Sheet {
                 if let Phase::Result(Receipt::Path { replay, .. }) = phase
                     && board.level != Level::Practice
                 {
-                    self.rows.extend(super::comparison::costs(replay));
+                    self.line(
+                        Body,
+                        format!("Ordinary loan interest {}", replay.margin_interest()),
+                    );
                     self.line(
                         Body,
                         format!(

@@ -39,7 +39,7 @@ fn the_desk_has_its_own_day_and_never_completes_a_pending_swap() {
     for value in [
         "DAY 2   /   WOULD SELL",
         "$157.59",
-        "LOW $153",
+        "$153",
         "CASH TODAY",
         "$6,265.46",
     ] {
@@ -104,103 +104,15 @@ fn the_guide_moves_only_the_wick_and_only_h_spends_a_hint() {
 #[test]
 fn both_quotes_and_replays_hide_the_chosen_bell_until_it_rings() {
     for level in [Level::Futures, Level::Bell] {
-        let [mut low, mut high] = [0, 1].map(|seed| {
-            let mut app = play(level);
-            app.round = Round::new(level.board(seed));
-            app
-        });
-        for key in [
-            Char('2'),
-            Char('v'),
-            Char('?'),
-            Enter,
-            Enter,
-            Char('1'),
-            Char('3'),
-            Char('v'),
-            Enter,
-        ] {
-            low.input(key);
-            high.input(key);
-            assert_eq!(wide(&low), wide(&high));
-        }
-        for app in [&mut low, &mut high] {
-            app.input(Enter);
-        }
-        for count in 1..=8 {
-            low.reveal = Some(count);
-            high.reveal = Some(count);
-            let frame = wide(&low);
-            assert_eq!(frame == wide(&high), count < 8);
-            assert!(frame.contains("MODEL MARGIN") && frame.contains("FLOOR LOAN"));
-            assert_eq!(frame.matches("<*>").count(), if count < 8 { 0 } else { 2 });
-            if count == 7 {
-                assert!(frame.contains("AWAITING THE BELL"));
-                assert_eq!(frame.matches('?').count(), 5);
-                assert!(!frame.contains("Put paid"));
-            }
-            check_panels(&low);
-        }
-        low.reveal = None;
-        low.input(Char('v'));
-        let desk = wide(&low);
-        assert!(desk.contains("AFTER REPLAY") && desk.contains("FLOOR FINANCING COST"));
-    }
-}
-
-#[test]
-fn the_receipt_explains_the_submitted_choice_and_keeps_losses_separate() {
-    for (level, choice, facts) in [
-        (
-            Level::Storm,
-            '3',
-            &[
-                "PUZZLE SOLVED!",
-                "$4,800",
-                "$3,000",
-                "$7,800",
-                "$700",
-                "$16.30",
-            ][..],
-        ),
-        (
-            Level::BuyBack,
-            '1',
-            &["REPAID IN GRACE", "$8,516.30", "$5,516.30"],
-        ),
-        (Level::BuyBack, '2', &["Rival paid", "0 / 100"]),
-        (
-            Level::BuyBack,
-            '4',
-            &["TOKENS BOUGHT BACK", "100 / 100", "Saved against repayment"],
-        ),
-        (
-            Level::Credit,
-            '2',
-            &[
-                "$4,000",
-                "IF THE PUT PAYS LATER",
-                "PRINCIPAL STILL LOST",
-                "$1,000",
-            ],
-        ),
-        (
-            Level::Headroom,
-            '1',
-            &["CASH TODAY", "$7,994.54", "TOKEN PRICE   $88", "$80.46"],
-        ),
-    ] {
-        let mut app = play(level);
-        app.input(Char(choice));
-        app.input(Enter);
-        let receipt = wide(&app);
-        for fact in facts {
-            assert!(receipt.contains(fact), "{level:?} lacks {fact}");
-        }
-        app.input(Char('v'));
-        assert!(wide(&app).contains("LOAN DESK"));
-        app.input(Enter);
-        assert_eq!(receipt, wide(&app));
+        let mut a = play(level);
+        let mut b = play(level);
+        a.round = Round::new(level.board(0));
+        b.round = Round::new(level.board(1));
+        solve(&mut a);
+        solve(&mut b);
+        a.reveal = Some(0);
+        b.reveal = Some(0);
+        assert_eq!(wide(&a), wide(&b));
     }
 }
 

@@ -6,7 +6,6 @@ mod finish;
 mod guide;
 mod loans;
 mod receipts;
-mod replay;
 
 use super::{
     App, Demo, FLOOR, Ink, Ink::*, Overlay, Page, Row, Sheet, aligned, board_name, plot, usd,
@@ -44,30 +43,6 @@ impl Sheet {
             Overlay::Card => self.wide_card(app),
             Overlay::Quit => self.wide_quit(app),
         }
-    }
-
-    /// The existing planners and settled price comparison already have wide
-    /// variants. Handle the other phases before those screens add their title.
-    pub(super) fn wide_stage(&mut self, app: &App) -> bool {
-        match (&app.round.board.puzzle, &app.round.phase) {
-            (Puzzle::Decision(desk @ (Desk::Credit | Desk::Headroom)), Phase::Choose(i)) => {
-                self.decision(app, *desk, *i)
-            }
-            (Puzzle::Decision(desk), Phase::Result(Receipt::Decision(report))) => {
-                self.desk_receipt(app, *desk, report, false)
-            }
-            (Puzzle::Path(tape), Phase::Result(Receipt::Path { replay, .. })) => {
-                if let Some(count) = app.reveal {
-                    self.running(app, replay, tape.finish, count);
-                } else if app.round.board.level == Level::Practice {
-                    self.practice_result(app, replay);
-                } else {
-                    return false;
-                }
-            }
-            _ => return false,
-        }
-        true
     }
 
     fn caption(&mut self, label: &str, title: impl Into<String>, tail: impl Into<String>) {
@@ -166,5 +141,13 @@ impl Sheet {
                 badge("PUZZLE SOLVED!", score, Win)
             }
         }
+    }
+}
+
+fn funding_label(app: &App) -> &'static str {
+    if app.round.board.level.role() == floor_engine::Role::Lender {
+        "WHEN YOU LENT"
+    } else {
+        "WHEN YOU BORROWED"
     }
 }

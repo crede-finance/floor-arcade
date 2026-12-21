@@ -1,17 +1,17 @@
 //! The desk is a read-only view of the current selection. Quotes expose
 //! public ranges only. The actual put and cost belong to a settled replay.
 use super::*;
-use floor_engine::{Outlook, auction::Bid};
+use floor_engine::Outlook;
 
 impl Sheet {
-    pub(super) fn loan_desk(&mut self, app: &App) {
+    pub(in crate::view) fn loan_desk(&mut self, app: &App) {
         let board = &app.round.board;
         let done = matches!(app.round.phase, Phase::Result(_));
         self.controls = "[ENTER] return    [?] field guide".into();
         let note = match (&board.puzzle, &app.round.phase) {
             (Puzzle::Path(tape), Phase::Choose(i)) => {
                 self.caption(
-                    "LOAN DESK",
+                    "LOAN VIEW",
                     board_name(app),
                     format!("QUOTE {}   /   BEFORE LOCK   /   SIMULATED USDC", i + 1),
                 );
@@ -20,14 +20,14 @@ impl Sheet {
                     .outlook()
                     .expect("a multi-strike board publishes its outlook");
                 self.spread(None, |l, r| {
-                    l.funding(loan);
+                    l.funding(loan, funding_label(app));
                     r.strike_terms(
                         loan,
                         outlook,
                         matches!(tape.goal, floor_engine::Goal::Cover { .. }),
                     )
                 });
-                "The loan desk follows the highlighted quote."
+                "The loan view follows the highlighted quote."
             }
             (Puzzle::Path(_), Phase::Arrange(_) | Phase::Result(_)) => {
                 let week = app.bill_week().expect("a draft or submitted week");
@@ -35,20 +35,28 @@ impl Sheet {
                 let drill = board.level == Level::Practice;
                 let stage = if done { "AFTER REPLAY" } else { "CURRENT PLAN" };
                 self.caption(
-                    "LOAN DESK",
+                    "LOAN VIEW",
                     board_name(app),
                     format!("{stage}   /   SIMULATED USDC"),
                 );
                 let day = app.bill_day.unwrap_or_else(|| app.focused_day(replay));
                 self.spread(None, |l, r| {
-                    l.prices(replay, day, done);
-                    r.floor_bill(replay.loan, (done && !drill).then_some(replay), drill);
+                    l.price_table(replay, day, done);
+                    if board.level == Level::Bounce {
+                        r.section("BORROWER'S TOKENS", format!("DAY {}", day + 1));
+                        r.day_detail(replay, day);
+                    } else {
+                        l.day_detail(replay, day);
+                        r.floor_bill(replay.loan, (done && !drill).then_some(replay), drill);
+                    }
                 });
                 self.controls = "[↑↓] inspect day    [ENTER] return    [?] field guide".into();
-                if drill {
+                if board.level == Level::Bounce {
+                    "The ordinary loan sells on the first touch of the sale line."
+                } else if drill {
                     "This three-day drill ends before repayment on day seven."
                 } else if done {
-                    "Price moves after a sale are separate from financing cost."
+                    "Price moves after a sale are separate from loan cost."
                 } else {
                     "Sale line = accrued debt ÷ (80% × 50 tokens)."
                 }
@@ -66,22 +74,22 @@ impl Sheet {
                     Choice::Limit(_) => "DEFAULT",
                 };
                 self.caption(
-                    "LOAN DESK",
+                    "LOAN VIEW",
                     board_name(app),
                     format!("{stage}   /   SIMULATED USDC"),
                 );
                 self.spread(None, |l, r| {
-                    l.funding(loan);
+                    l.funding(loan, funding_label(app));
                     r.desk_terms(*desk, choice);
                 });
                 if desk.bid_market().is_some() {
-                    "Any loss of principal excludes unpaid interest."
+                    "Any loss of loan excludes unpaid interest."
                 } else {
-                    "The 5% buffer applies to principal plus interest."
+                    "The 5% buffer applies to the amount borrowed plus interest."
                 }
             }
             (Puzzle::Decision(desk), Phase::Result(Receipt::Decision(report))) => {
-                self.desk_receipt(app, *desk, report, true);
+                self.desk_receipt(app, *desk, report);
                 return;
             }
             (Puzzle::Decision(_), _) => unreachable!("a desk has no price path"),
@@ -89,12 +97,12 @@ impl Sheet {
         self.split((Net, note.into()), (Net, FLOOR.into()));
     }
 
-    fn prices(&mut self, replay: &Replay, day: usize, done: bool) {
-        self.section("MODEL MARGIN", "80% LOAN-TO-VALUE");
+    fn price_table(&mut self, replay: &Replay, day: usize, done: bool) {
+        self.section("ORDINARY LOAN", "80% LOAN-TO-VALUE");
         self.space();
         self.line(
             Net,
-            "   DAY    OPEN     LOW    CLOSE    SALE LINE    STATUS",
+            "   DAY    OPEN  LOWEST    CLOSE    SALE LINE    STATUS",
         );
         for (i, c) in replay.candles.iter().enumerate() {
             let (ink, status) = match replay.sale {
@@ -104,12 +112,12 @@ impl Sheet {
             };
             let marker = if i == day { "▸" } else { " " };
             let text = format!(
-                " {marker} D{:<6}${:<8}${:<6}${:<8}{:<13}{status}",
+                " {marker}  {:<6}${:<8}${:<6}${:<8}{:<13}{status}",
                 i + 1,
                 c.open,
                 c.low,
                 c.close,
-                c.line.to_string()
+                usd(c.line)
             );
             self.line(
                 if i == day { Selected } else { ink },
@@ -141,11 +149,19 @@ impl Sheet {
                 Win
             },
         );
+    }
+
+    fn day_detail(&mut self, replay: &Replay, day: usize) {
         self.space();
         // Keep the chart legible even with the table and both headings on a
         // 24-row terminal. Practice can use the space of the four absent days.
         let h = (self.height.saturating_sub(self.rows.len())).max(6);
-        self.rows.extend(plot::day_chart(c, sold, self.width, h));
+        self.rows.extend(plot::day_chart(
+            replay.candles[day],
+            replay.sale == Some(day),
+            self.width,
+            h,
+        ));
     }
 
     fn floor_bill(&mut self, loan: Loan, receipt: Option<&Replay>, drill: bool) {
@@ -156,15 +172,15 @@ impl Sheet {
             format!("{} TOKENS   /   7 DAYS   /   10% APR", loan.tokens),
         );
         self.space();
-        self.amount("Principal", dollars(loan.principal));
+        self.amount("Amount borrowed", dollars(loan.principal));
         self.amount(
-            format!("− Put premium   /   ${} strike", loan.strike),
+            format!("− Put cost   /   ${} put strike", loan.strike),
             dollars(loan.premium),
         );
         self.total("CASH TODAY", dollars(loan.cash()), Bright);
         self.separator();
         self.amount("Interest for 7 days", dollars(interest));
-        self.total("PRINCIPAL + INTEREST", dollars(loan.due()), Heading);
+        self.total("AMOUNT BORROWED + INTEREST", dollars(loan.due()), Heading);
         self.split(
             (Net, "95% repayment cap".into()),
             (Net, dollars(loan.ceiling())),
@@ -173,21 +189,21 @@ impl Sheet {
         self.separator();
         if let Some(r) = receipt {
             let days = r.sale.map_or(r.candles.len(), |i| i + 1);
-            self.section("FINANCING COST", format!("EXPIRY   ${}", r.price));
+            self.section("LOAN COST", format!("EXPIRY   ${}", r.price));
             self.space();
             self.amount(
-                format!("Margin   /   {days} days of interest"),
+                format!("Ordinary loan   /   {days} days of interest"),
                 dollars(r.margin_interest()),
             );
-            self.amount("Floor    /   interest + premium", dollars(gross));
+            self.amount("Floor    /   interest + put cost", dollars(gross));
             let payout = loan.payout(r.price);
             let formula = if payout > Money::ZERO {
                 format!("{} × (${} − ${})", loan.tokens, loan.strike, r.price)
             } else {
-                "at or above strike".into()
+                "at or above put strike".into()
             };
             self.amount(format!("         − put   {formula}"), dollars(payout));
-            self.total("FLOOR FINANCING COST", dollars(r.cost()), Win);
+            self.total("FLOOR LOAN", crate::view::strikes::outcome(r.cost()), Win);
             self.space();
             match r.missed_move() {
                 Some(delta) if delta < Money::ZERO => self.total(
@@ -201,13 +217,13 @@ impl Sheet {
         } else {
             self.section("AT EXPIRY", "IF REPAID IN FULL");
             self.space();
-            self.amount("Interest + premium", dollars(gross));
+            self.amount("Interest + put cost", dollars(gross));
             self.amount(
                 "− Put payout",
                 format!("{} × gap below ${}", loan.tokens, loan.strike),
             );
             self.total(
-                "FLOOR FINANCING COST",
+                "FLOOR LOAN COST",
                 format!("{} − payout", dollars(gross)),
                 Bright,
             );
@@ -221,41 +237,41 @@ impl Sheet {
         }
     }
 
-    fn funding(&mut self, loan: Loan) {
-        self.section("AT FUNDING", "10% APR   /   7 DAYS");
+    fn funding(&mut self, loan: Loan, label: &str) {
+        self.section(label, "10% APR   /   7 DAYS");
         self.space();
-        self.amount("Principal", dollars(loan.principal));
-        self.amount("− Full put premium", dollars(loan.premium));
+        self.amount("Amount borrowed", dollars(loan.principal));
+        self.amount("− Full put cost", dollars(loan.premium));
         self.total("CASH TODAY", dollars(loan.cash()), Bright);
         self.space();
         self.separator();
         self.space();
-        self.section("AT EXPIRY", format!("${} STRIKE", loan.strike));
+        self.section("AT EXPIRY", format!("${} PUT STRIKE", loan.strike));
         self.space();
-        self.amount("Principal", dollars(loan.principal));
+        self.amount("Amount borrowed", dollars(loan.principal));
         self.amount("+ Interest", dollars(loan.interest(DAYS)));
         self.total("REPAYMENT DUE", dollars(loan.due()), Bright);
         self.space();
         self.separator();
         self.space();
-        self.amount("95% of strike value", dollars(loan.ceiling()));
+        self.amount("95% of put strike value", dollars(loan.ceiling()));
         self.space();
         self.line(Net, "The cap includes the entire week of interest.");
     }
 
     fn strike_terms(&mut self, loan: Loan, outlook: Outlook, same_cash: bool) {
         self.section(
-            "WHAT THIS STRIKE CHANGES",
+            "WHAT THIS PUT STRIKE CHANGES",
             format!("{} TOKENS", loan.tokens),
         );
         self.space();
-        self.amount("Day 1 margin sale line", dollars(loan.sale_line(1)));
-        self.amount("Day 7 margin sale line", dollars(loan.sale_line(DAYS)));
+        self.amount("Day 1 sale line", dollars(loan.sale_line(1)));
+        self.amount("Day 7 sale line", dollars(loan.sale_line(DAYS)));
         self.space();
         let cash = if same_cash {
-            "A higher premium means borrowing more to deliver the same $6,250. That lifts the sale line."
+            "A higher put cost means borrowing more to deliver the same $6,250. That lifts the sale line."
         } else {
-            "Principal stays fixed. A larger premium reduces your cash today."
+            "Amount borrowed stays fixed. A larger put cost reduces your cash today."
         };
         self.para(Net, cash);
         self.space();
@@ -263,7 +279,7 @@ impl Sheet {
         self.space();
         let (kind, low, high) = match outlook {
             Outlook::Forecast { low, high } => ("FORECAST", low, high),
-            Outlook::Bell { low, high } => ("POSSIBLE BELLS", low, high),
+            Outlook::Bell { low, high } => ("FINAL PRICES", low, high),
         };
         self.section("PUT PAYOUT", format!("{kind}   ${low} – ${high}"));
         self.space();
@@ -275,14 +291,14 @@ impl Sheet {
         }
         self.space();
         self.total(
-            "Financing cost",
+            "Loan cost",
             format!("{} − payout", dollars(loan.interest(DAYS) + loan.premium)),
             Bright,
         );
         self.space();
         self.para(
             Net,
-            "Only the possible prices are public. Lock a strike to see the week.",
+            "Choose a put to see the week. The final price stays hidden.",
         );
     }
 
@@ -307,13 +323,13 @@ impl Sheet {
                 self.section("FULL POSITION", format!("{} PUTS", loan.tokens));
                 self.space();
                 self.amount("Small trade quote", usd(screen));
-                self.amount("Full premium", usd(loan.premium));
+                self.amount("Put cost", usd(loan.premium));
                 self.space();
                 self.cap(loan);
                 self.space();
                 self.para(
                     Net,
-                    "Use the full premium to work out cash today. A higher strike can \
+                    "Subtract the put cost to find today's cash. A higher put strike can \
                      increase both the cap and the price of protection.",
                 );
             }
@@ -338,7 +354,7 @@ impl Sheet {
                 );
                 self.total("Paid put held by the market", dollars(market.put), Bright);
                 self.space();
-                self.line(Win, "The vault receives this cash only after a sale.");
+                self.line(Win, "The lender gets this cash only after a sale.");
                 self.separator();
                 self.space();
                 self.section("ONE LOT   /   100 TOKENS", format!("${limit} LIMIT"));
@@ -347,8 +363,8 @@ impl Sheet {
                     "Maximum payment",
                     dollars(Money::dollars(limit * loan.tokens)),
                 );
-                let time = market.clear(&[Bid { arrival: 0, limit }]).map_or_else(
-                    || "Below minimum".into(),
+                let time = market.preview_bid(limit).map_or_else(
+                    || crate::view::game::below_minimum(market),
                     |s| super::super::bidding::clock(s.seconds),
                 );
                 self.amount("First affordable ask", time);
@@ -358,7 +374,7 @@ impl Sheet {
                 self.space();
                 self.section("PAYMENT ORDER", "AFTER SALE");
                 self.space();
-                self.line(Win, "Principal  →  interest  →  borrower surplus");
+                self.line(Win, "Amount borrowed  →  interest  →  borrower surplus");
             }
             Choice::Walk | Choice::Repay => {
                 let market = desk.bid_market().unwrap();
@@ -367,7 +383,7 @@ impl Sheet {
                 self.amount("Due up front", dollars(market.loan.due()));
                 self.amount("− Put after repayment", dollars(market.put));
                 self.total(
-                    "NET OUTLAY",
+                    "YOU SPEND IN TOTAL",
                     dollars(market.loan.due() - market.put),
                     Bright,
                 );
@@ -379,12 +395,12 @@ impl Sheet {
                 self.para(
                     Body,
                     "The highest eligible bid can take the entire lot. If you walk \
-                     away, another buyer may take your tokens.",
+                     away, a dealer may take your tokens.",
                 );
                 self.space();
                 self.para(
                     Net,
-                    "Once the lot sells, any surplus after principal and interest goes \
+                    "Once the lot sells, any surplus after the loan and interest goes \
                      to the borrower.",
                 );
             }

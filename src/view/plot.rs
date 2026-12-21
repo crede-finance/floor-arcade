@@ -25,21 +25,11 @@ impl Columns {
         (i + 1) * self.span / self.count - i * self.span / self.count
     }
 
-    pub fn center(self, i: usize) -> usize {
-        GUTTER + i * self.span / self.count + (self.width(i) - 1) / 2
-    }
-
     pub fn row(self, title: &str, cell: impl Fn(usize, usize) -> Row) -> Row {
         let mut row = vec![(Body, format!("{title:<9}│"))];
         row.extend((0..self.count).flat_map(|i| cell(i, self.width(i))));
         row
     }
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum Track {
-    Margin,
-    Floor,
 }
 
 /// A day can be only cents from a sale even when one terminal row spans
@@ -49,6 +39,7 @@ pub(super) struct Scale {
     pub high: i32,
     pub low: i32,
     pub sale: usize,
+    put: Option<(i32, usize)>,
     rows: usize,
     span: i64,
 }
@@ -77,11 +68,27 @@ impl Scale {
             high,
             rows,
             sale: 0,
+            put: None,
             span,
         };
         let crossed =
             r.candles.iter().any(|c| c.clearance() <= Money::ZERO) || Money::dollars(low) < line;
         scale.sale = scale.band(line).clamp(2, rows - 1 - usize::from(crossed));
+        if include_put {
+            // Reserve a row between the two lines, and one above/below
+            // them for prices beyond both. Use only public bounds here.
+            let strike = r.loan.strike;
+            let price = Money::dollars(strike);
+            let band = if price > line {
+                scale.sale = scale.sale.max(3);
+                scale.band(price).clamp(1, scale.sale - 2)
+            } else {
+                let bottom = rows - 1 - usize::from(low < strike);
+                scale.sale = scale.sale.min(bottom - 2);
+                scale.band(price).clamp(scale.sale + 2, bottom)
+            };
+            scale.put = Some((strike, band));
+        }
         scale
     }
 
@@ -92,7 +99,14 @@ impl Scale {
 
     pub fn price(&self, dollars: i32, line: Money) -> usize {
         let price = Money::dollars(dollars);
-        let band = self.band(price);
+        let mut band = self.band(price);
+        if let Some((strike, put)) = self.put {
+            band = match dollars.cmp(&strike) {
+                std::cmp::Ordering::Greater => band.min(put - 1),
+                std::cmp::Ordering::Equal => put,
+                std::cmp::Ordering::Less => band.max(put + 1),
+            };
+        }
         match price.cmp(&line) {
             std::cmp::Ordering::Greater => band.min(self.sale - 1),
             std::cmp::Ordering::Equal => self.sale,
@@ -100,19 +114,14 @@ impl Scale {
         }
     }
 
-    fn axis(&self, r: &Replay, track: Track) -> usize {
-        match track {
-            Track::Margin => self.sale,
-            Track::Floor => self.price(r.loan.strike, r.candles[0].line),
+    fn label(&self, y: usize, r: &Replay) -> Row {
+        if y == self.sale {
+            return vec![(Selected, "SALE LINE".into()), (Line, "├".into())];
         }
-    }
-
-    fn label(&self, y: usize, r: &Replay, track: Track) -> Row {
-        if y == self.axis(r, track) {
-            return match track {
-                Track::Margin => vec![(Selected, "SALE LINE".into()), (Line, "├".into())],
-                Track::Floor => vec![(Net, format!("PUT ${:<4}│", r.loan.strike))],
-            };
+        if let Some((strike, row)) = self.put
+            && row == y
+        {
+            return vec![(Net, format!("PUT ${strike:<4}│"))];
         }
         let open = &r.candles[0];
         let label = if y == self.price(open.open, open.line) {
@@ -302,7 +311,7 @@ pub(super) fn day_chart(
         width / 2 - 5,
         trace.low + 1,
         Bright,
-        &format!("LOW ${}", c.low),
+        &format!("LOWEST ${}", c.low),
     );
     plot.rows()
 }
@@ -323,7 +332,7 @@ impl Plot<'_> {
             .enumerate()
             .map(|(i, c)| Trace::new(&self.scale, c, self.replay.sale == Some(i)))
             .collect();
-        self.render(Track::Margin, |i, x, y, width, on_line| {
+        self.render(|i, x, y, width, on_line| {
             let pixel = traces[i].pixel(x, y, width, on_line);
             if Some(i) != focus {
                 return pixel;
@@ -337,33 +346,25 @@ impl Plot<'_> {
         })
     }
 
-    /// The comparison keeps both charts on exactly the same scale. Ghosted
-    /// candles are prices the margin borrower could no longer participate in.
-    pub fn candles(&self, track: Track) -> Vec<Row> {
+    pub fn candles(&self) -> Vec<Row> {
         let r = self.replay;
-        self.render(track, |i, x, y, width, on_line| {
+        self.render(|i, x, y, width, on_line| {
             let c = r.candles[i];
-            let sold = matches!(track, Track::Margin) && r.sale == Some(i);
-            let behind = matches!(track, Track::Margin) && r.sale.is_some_and(|s| i > s);
+            let sold = r.sale == Some(i);
+
             let center = (width - 1) / 2;
             let distance = center.abs_diff(x);
             let top = self.scale.price(c.open.max(c.close), c.line);
             let bottom = self.scale.price(c.open.min(c.close), c.line);
             let low = self.scale.price(c.low, c.line);
-            let ink = if behind {
-                Ghost
-            } else if c.close >= c.open {
-                Up
-            } else {
-                Down
-            };
+            let ink = if c.close >= c.open { Up } else { Down };
             if sold && on_line && distance <= 1 {
                 Some(Pixel(Selected, if distance == 0 { 'X' } else { ' ' }))
             } else if c.card.wick > 0 && distance == 0 && y == low {
                 // A short wick may share a price band with its candle body.
                 Some(Pixel(ink, '▼'))
             } else if (top..=bottom).contains(&y) && distance <= (width / 5).clamp(1, 3) {
-                Some(Pixel(ink, if behind { '░' } else { '█' }))
+                Some(Pixel(ink, '█'))
             } else if distance == 0 && (bottom..low).contains(&y) {
                 Some(Pixel(ink, '│'))
             } else {
@@ -374,18 +375,19 @@ impl Plot<'_> {
 
     fn render(
         &self,
-        track: Track,
         pixel: impl Fn(usize, usize, usize, usize, bool) -> Option<Pixel>,
     ) -> Vec<Row> {
         let r = self.replay;
-        let rule = match track {
-            Track::Margin => Pixel(Line, '┄'),
-            Track::Floor => Pixel(Net, '═'),
-        };
         (0..self.scale.rows)
             .map(|y| {
-                let on_line = y == self.scale.axis(r, track);
-                let mut row = self.scale.label(y, r, track);
+                let on_line = y == self.scale.sale;
+                let put = self.scale.put.is_some_and(|(_, row)| row == y);
+                let rule = if put {
+                    Pixel(Net, '═')
+                } else {
+                    Pixel(Line, '┄')
+                };
+                let mut row = self.scale.label(y, r);
                 for i in 0..self.columns.count {
                     let width = self.columns.width(i);
                     if i == r.candles.len() {
@@ -399,7 +401,11 @@ impl Plot<'_> {
                         row.push((Bright, format!("{print:^width$}")));
                         continue;
                     }
-                    let bg = if on_line { rule } else { Pixel(Dim, ' ') };
+                    let bg = if on_line || put {
+                        rule
+                    } else {
+                        Pixel(Dim, ' ')
+                    };
                     for x in 0..width {
                         let dot = (i < self.visible)
                             .then(|| pixel(i, x, y, width, on_line))
