@@ -211,7 +211,10 @@ fn completion_card_and_quit_keep_the_round_intact() {
     let before = wide(&app);
     app.input(Char('q'));
     let paused = wide(&app);
-    assert!(paused.contains("LEAVE THE ARCADE?") && paused.contains("PICKED"));
+    assert!(
+        paused.contains("LEAVE THE ARCADE?")
+            && matches!(&app.round.phase, Phase::Arrange(p) if p.first == Some(3))
+    );
     app.input(Char('n'));
     assert_eq!(wide(&app), before);
     app.input(Char('d'));

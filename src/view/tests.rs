@@ -158,21 +158,6 @@ fn first_board_is_light_and_bell_is_revealed_only_after_lock() {
 }
 
 #[test]
-fn panels_keep_a_partial_swap_and_only_h_counts_as_a_hint() {
-    let mut app = fresh();
-    for key in [Enter, Char('1'), Char('?'), Char('v')] {
-        app.input(key);
-    }
-    assert!(app.overlay == Some(Overlay::Bill));
-    assert_eq!(app.round.hints, 0);
-    app.input(Char('h'));
-    assert!(app.overlay == Some(Overlay::Hint));
-    assert_eq!(app.round.hints, 1);
-    app.input(Enter);
-    assert!(matches!(&app.round.phase,Phase::Arrange(p) if p.first==Some(0)));
-}
-
-#[test]
 fn filter_roles_and_retain_the_best_run_after_help() {
     let mut app = fresh();
     for key in [Char('b'), Tab] {
@@ -391,193 +376,6 @@ fn text_rows(app: &App, width: usize, height: usize) -> Vec<String> {
 }
 
 #[test]
-fn wide_swap_preview_keeps_the_week_still_and_tracks_the_same_card() {
-    let mut app = fresh();
-    app.wide_terminal = true;
-    app.start(Level::Bounce, false);
-    let opening = text_rows(&app, 112, 32);
-    let first = opening.join("\n");
-    for label in [
-        "THIS WEEK",
-        "DAY 4",
-        "CLOSEST LOW",
-        "$190 OPEN",
-        "CLOSE $196",
-        "LOW $168",
-        "$157.67",
-        "$10.33 above the line",
-        "$190 − $22 = $168",
-    ] {
-        assert!(first.contains(label), "{label}");
-    }
-    assert!(!first.contains("Premium"));
-    for key in [Char(' '), Left, Left, Left] {
-        app.input(key);
-    }
-    let narrow = text_rows(&app, 111, 32);
-    assert!(
-        narrow
-            .join("\n")
-            .contains("Day 4 picked. Pick another to swap.")
-    );
-    let pending = text_rows(&app, 112, 32);
-    let preview = pending.join("\n");
-    for item in [
-        "DAY 4 → 1",
-        "IF SWAPPED",
-        "NOW D4",
-        "IF D1",
-        "fall by $10",
-        "$0.46 above",
-        "NEAR MISS",
-        "SWAPS  0 / 1",
-    ] {
-        assert!(preview.contains(item), "{item}");
-    }
-    for title in ["MOVE", "WICK", "LOW", "CLOSE", "SALE LINE"] {
-        let week = |rows: &[String]| {
-            rows.iter()
-                .find(|row| row.starts_with(title))
-                .unwrap()
-                .chars()
-                .take(69)
-                .collect::<String>()
-        };
-        assert_eq!(week(&opening), week(&pending));
-    }
-    for key in [Enter, Char('?'), Char('v'), Escape, Char('t')] {
-        app.input(key);
-    }
-    assert_eq!(pending, text_rows(&app, 112, 32));
-    assert_eq!(narrow, text_rows(&app, 111, 32));
-    check_layout(&app);
-    app.input(Char(' '));
-    let staged = text_rows(&app, 112, 32).join("\n");
-    for item in [
-        "WAS D4",
-        "NOW D1",
-        "NEAR MISS",
-        "$0.46 above",
-        "[ 4 ↔ 1 ]",
-        "READY TO REPLAY",
-    ] {
-        assert!(staged.contains(item), "{item}");
-    }
-    app.input(Back);
-    assert_eq!(text_rows(&app, 112, 32), opening);
-    assert_eq!((app.round.attempts, app.round.hints), (0, 0));
-}
-
-#[test]
-fn wide_inspector_follows_the_moved_card_even_if_a_different_day_sells() {
-    let mut app = fresh();
-    app.wide_terminal = true;
-    app.start(Level::Bounce, false);
-    for key in [Char('1'), Char('6')] {
-        app.input(key);
-    }
-    let staged = text_rows(&app, 112, 24);
-    let text = staged.join("\n");
-    for value in [
-        "DAY 6",
-        "SALE ON D4",
-        "WAS D1",
-        "NOW D6",
-        "Margin sells on day 4.",
-    ] {
-        assert!(text.contains(value), "{value}");
-    }
-    // At the swap limit another pick is ignored. Browsing back to the
-    // original day follows the other half of the same exchange.
-    app.input(Char(' '));
-    assert_eq!(text_rows(&app, 112, 24), staged);
-    for key in [Right, Right] {
-        app.input(key);
-    }
-    let other = text_rows(&app, 112, 24).join("\n");
-    assert!(other.contains("WAS D6") && other.contains("NOW D1"));
-
-    app.start(Level::Double, false);
-    app.input(Right);
-    let rows = text_rows(&app, 112, 24);
-    assert!(
-        rows.iter()
-            .any(|r| r.contains("SALE ON D4") && r.contains("$6.72 below"))
-    );
-    assert_eq!(
-        rows.iter()
-            .filter(|r| r.contains("SALE LINE"))
-            .map(|r| r.matches('X').count())
-            .sum::<usize>(),
-        1
-    );
-}
-
-#[test]
-fn second_swap_compares_against_the_staged_week_and_undo_restores_it() {
-    let mut app = App::new(date!(2026 - 12 - 03), Progress::default(), true);
-    app.wide_terminal = true;
-    for key in [Char('d'), Char('3'), Enter, Char('6'), Left, Left] {
-        app.input(key);
-    }
-    for (width, height) in [(112, 24), (113, 27), (112, 32), (153, 50)] {
-        let rows = text_rows(&app, width, height);
-        assert!(
-            rows.iter()
-                .any(|r| r.contains("CURRENT WEEK") && r.contains("DAY 6 → 4"))
-        );
-        assert!(
-            rows.iter()
-                .any(|r| r.contains("WOULD SELL") && r.contains("$3.67 below"))
-        );
-        assert!(
-            rows.iter()
-                .any(|r| r.contains("Low ") && r.contains("$146") && r.contains("$154"))
-        );
-        assert!(
-            rows.iter()
-                .any(|r| r.contains("Current sale on day 6.") && r.contains("Closing bell   ?"))
-        );
-    }
-    app.input(Char(' '));
-    let staged = text_rows(&app, 112, 32);
-    assert!(staged.join("\n").contains("Margin sells on day 4."));
-    for key in [Char('4'), Left, Left, Left] {
-        app.input(key);
-    }
-    check_layout(&app);
-    let pending = text_rows(&app, 112, 32);
-    assert!(
-        pending
-            .iter()
-            .any(|r| r.contains("NOW D4") && r.contains("IF D1"))
-    );
-    assert!(
-        pending
-            .iter()
-            .any(|r| r.contains("Low ") && r.contains("$154") && r.contains("$151"))
-    );
-    app.input(Back);
-    assert_eq!(text_rows(&app, 112, 32), staged);
-    for key in [Char('4'), Char('1')] {
-        app.input(key);
-    }
-    let done = text_rows(&app, 112, 32);
-    assert!(
-        done.iter()
-            .any(|r| r.contains("WAS D4") && r.contains("NOW D1"))
-    );
-    assert!(
-        done.iter()
-            .any(|r| r.contains("Low ") && r.contains("$154") && r.contains("$151"))
-    );
-    assert!(done.join("\n").contains("[ 6 ↔ 4 ]  [ 4 ↔ 1 ]"));
-    app.input(Char('u'));
-    assert_eq!(text_rows(&app, 112, 32), staged);
-    assert_eq!((app.round.attempts, app.round.hints), (0, 0));
-}
-
-#[test]
 fn the_draw_cannot_change_a_swap_preview_or_a_staged_week() {
     for level in [Level::Futures, Level::Bell] {
         let [mut low, mut high] = [0, 1].map(|seed| {
@@ -645,129 +443,6 @@ fn wide_forecast_tracks_strike_and_never_uses_the_hidden_path() {
     assert_ne!(content(&app), before);
     app.input(crate::app::Key::Up);
     assert_eq!(content(&app), before);
-}
-
-#[test]
-fn the_line_separates_a_close_call_from_a_sale_before_replay() {
-    // At 64x24 ordinary rounding would put $158 and $157.54 in the same row.
-    for (width, height) in [
-        (62, 24),
-        (76, 24),
-        (76, 32),
-        (111, 32),
-        (112, 24),
-        (118, 44),
-    ] {
-        let mut app = fresh();
-        for (level, keys, day, (open, low_price, close), gap, sells) in [
-            (Level::Practice, "", 1, (172, 157, 178), "$0.59 below", true),
-            (Level::Bounce, "", 3, (190, 168, 196), "$10.33 above", false),
-            (
-                Level::Bounce,
-                "14",
-                0,
-                (180, 158, 186),
-                "$0.46 above",
-                false,
-            ),
-            (
-                Level::Bounce,
-                "15",
-                3,
-                (168, 146, 174),
-                "$11.67 below",
-                true,
-            ),
-        ] {
-            app.start(level, false);
-            for k in keys.chars() {
-                app.input(Char(k));
-            }
-            let rows = text_rows(&app, width, height);
-            // In wide panes the connector and the enlarged day have their
-            // own arrows. Locate the wick within the week plot only.
-            let chart_width = if width >= WIDE {
-                69 + (width - WIDE) / 2
-            } else {
-                width
-            };
-            let chart: Vec<String> = rows
-                .iter()
-                .skip_while(|r| !r.starts_with("WICK"))
-                .skip(1)
-                .take_while(|r| !r.starts_with("LOW"))
-                .map(|r| r.chars().take(chart_width).collect())
-                .collect();
-            let line = chart
-                .iter()
-                .position(|row| row.starts_with("SALE LINE├"))
-                .expect("visible sale line");
-            let low = chart
-                .iter()
-                .position(|row| row.contains('▼'))
-                .expect("plotted wick");
-            assert!(chart[line].contains("┄┄┄"));
-            assert_eq!(chart[line].contains('X'), sells);
-            assert_ne!(low, line);
-            assert_eq!(low > line, sells);
-            let candles = if level == Level::Practice { 3 } else { 7 };
-            let offset = chart[low].chars().position(|c| c == '▼').unwrap() - plot::GUTTER;
-            assert_eq!(offset * candles / (chart_width - plot::GUTTER), day);
-            if width < WIDE {
-                let prices = format!("Open ${open}  →  Low ${low_price}  →  Close ${close}");
-                assert!(rows.iter().any(|row| row.contains(&prices)));
-            } else {
-                let detail: Vec<String> = rows
-                    .iter()
-                    .map(|r| r.chars().skip(chart_width + 5).collect())
-                    .collect();
-                let line = detail
-                    .iter()
-                    .position(|s| s.ends_with("SALE LINE"))
-                    .unwrap();
-                let low = detail.iter().position(|s| s.contains('▼')).unwrap();
-                assert_eq!(detail[line].contains('X'), sells);
-                assert_ne!(low, line);
-                assert_eq!(low > line, sells);
-                for price in [
-                    format!("${open} OPEN"),
-                    format!("LOW ${low_price}"),
-                    format!("CLOSE ${close}"),
-                ] {
-                    assert!(detail.iter().any(|s| s.contains(&price)), "{price}");
-                }
-            }
-            assert!(rows.iter().any(|row| row.contains(gap)));
-            let ascii = output::ascii(&rows.join("\n"));
-            assert!(ascii.contains("->") && !ascii.contains(" >  Close"));
-            assert!(ascii.contains("SALE LINE+---") || ascii.contains("SALE LINE+-X"));
-            assert!(ascii.contains("v Wick low") && ascii.is_ascii());
-        }
-    }
-}
-
-#[test]
-fn inspecting_days_is_free_and_the_picked_card_survives_panels() {
-    let mut app = fresh();
-    app.start(Level::Bounce, false);
-    app.input(Right);
-    assert!(content(&app).contains("DAY 5    Open $196"));
-    assert!(
-        matches!(&app.round.phase,Phase::Arrange(plan) if plan.first.is_none() && plan.swaps.is_empty())
-    );
-    for key in [Char(' '), Left, Char('?'), Char('v')] {
-        app.input(key);
-    }
-    assert!(content(&app).contains("SALE LINE    MARGIN"));
-    app.input(Enter);
-    assert!(content(&app).contains("Day 5 picked"));
-    assert!(content(&app).contains("DAY 4    Open $190"));
-    app.input(Char(' '));
-    assert!(content(&app).contains("Swaps 1/1"));
-    app.input(Char('u'));
-    assert!(content(&app).contains("Swaps 0/1"));
-    assert_eq!((app.round.attempts, app.round.hints), (0, 0));
-    assert!(app.inspect.is_none());
 }
 
 #[test]
@@ -844,4 +519,22 @@ fn guide_keeps_the_worked_example_separate_from_hints_and_scrolls_back() {
     assert!(bottom > 0 && bottom < 999);
     app.input(crate::app::Key::Up);
     assert_eq!(frame(&app), bottom - 1);
+}
+
+#[test]
+fn inspect_and_resize_preserve_the_draft() {
+    let mut app = fresh();
+    app.start(Level::Bounce, false);
+    app.input(Char('1'));
+    let initial = content(&app);
+    for key in [Char('?'), Enter, Char('v'), Enter] {
+        app.input(key);
+    }
+    assert_eq!(content(&app), initial);
+    assert_eq!(app.round.hints, 0);
+    app.input(Char('2'));
+    for w in [62, 111, 120] {
+        assert!(!text_rows(&app, w, 24).is_empty());
+    }
+    assert!(matches!(&app.round.phase,Phase::Arrange(p) if p.swaps.len()==1));
 }

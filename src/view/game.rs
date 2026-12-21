@@ -28,13 +28,7 @@ impl Sheet {
                     self.decisions(*desk, *i);
                 }
             }
-            (Puzzle::Path(tape), Phase::Arrange(plan)) if wide => {
-                self.wide_plan(app, tape, plan);
-            }
-            (Puzzle::Path(tape), Phase::Arrange(plan)) => {
-                self.goal(board.objective);
-                self.arrange(app, tape, level, plan);
-            }
+            (Puzzle::Path(tape), Phase::Arrange(plan)) => self.plan(app, tape, plan),
             (_, Phase::Result(receipt)) => self.result(app, receipt),
             (Puzzle::Decision(_), Phase::Arrange(_)) => {
                 unreachable!("desk choices have no price path")
@@ -150,101 +144,6 @@ impl Sheet {
             Choice::Fund { loan, available } => self.credit_timeline(loan, available, room),
             Choice::Repay | Choice::Walk | Choice::Limit(_) => {}
         }
-    }
-
-    fn arrange(&mut self, app: &App, tape: &Tape, level: Level, plan: &Plan) {
-        let r = tape
-            .play(plan.offer, &plan.swaps)
-            .expect("plan has valid days");
-        let n = tape.cards.len();
-        match level {
-            Level::Practice => {
-                self.para(
-                    Body,
-                    "Each move changes the close. A wick dips lower first.",
-                );
-                self.para(
-                    Net,
-                    "Margin sells at 80% loan-to-value. Floor rides out the dip.",
-                );
-            }
-            Level::Bounce => self.para(
-                Body,
-                "The first low on or below the line sells all 50 tokens.",
-            ),
-            _ => {
-                let stage = if tape.loans.len() > 1 { "2/2   " } else { "" };
-                self.line(
-                    Net,
-                    format!(
-                        "{stage}Strike ${}   Premium {}   Cash today {}",
-                        r.loan.strike,
-                        r.loan.premium,
-                        r.loan.cash()
-                    ),
-                );
-                if let Finish::Bell { low, high, .. } = tape.finish {
-                    self.line(
-                        Body,
-                        format!("After day 7   ${low} or ${high}   /   Both must stay safe."),
-                    );
-                } else if level == Level::Gap {
-                    self.para(
-                        Body,
-                        "Keep every low above the line. The put pays $50 per $1 gap.",
-                    );
-                }
-            }
-        }
-        let moves = plan.swaps.len();
-        let prompt = if let Some(day) = plan.first {
-            format!("Day {} picked. Pick another to swap.", day + 1)
-        } else if moves == 0 {
-            format!("Press two numbers (1-{n}) to swap day cards.")
-        } else if moves < tape.max_swaps {
-            "Enter to replay or swap another pair.".into()
-        } else {
-            "Plan ready. Enter to replay.".into()
-        };
-        let history = plan
-            .swaps
-            .iter()
-            .map(|p| format!("{}-{}", p.a + 1, p.b + 1))
-            .collect::<Vec<_>>()
-            .join(" ");
-        let count = format!("Swaps {moves}/{}", tape.max_swaps);
-        let counter = if history.is_empty() {
-            count
-        } else {
-            format!("{history}   {count}")
-        };
-        self.gap();
-        let focus = app.focused_day(&r);
-        let boxed = self.height >= 29;
-        let space = usize::from(self.height >= 32);
-        let room = self
-            .remaining()
-            .saturating_sub(if boxed { 5 } else { 3 } + space);
-        self.path(
-            &r,
-            View::Plan {
-                focus,
-                picked: plan.first,
-            },
-            Finish::Close,
-            room,
-        );
-        if space > 0 {
-            self.space();
-        }
-        self.inspect(&r, focus, boxed);
-        self.split((Win, prompt), (Heading, counter));
-        self.controls = if moves == tape.max_swaps {
-            "[ENTER] replay   [U] undo   [←→] inspect   H hint   V bill"
-        } else {
-            "[←→] inspect  [Space] pick  U undo  R reset  H hint  V bill"
-        }
-        .into();
     }
 
     fn result(&mut self, app: &App, receipt: &Receipt) {
