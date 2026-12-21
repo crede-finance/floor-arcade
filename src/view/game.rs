@@ -6,7 +6,7 @@ impl Sheet {
         let round = &app.round;
         let board = &round.board;
         let level = board.level;
-        if self.width >= WIDE && self.wide_stage(app) {
+        if self.width >= WIDE && matches!(round.phase, Phase::Result(_)) && self.wide_stage(app) {
             return;
         }
         self.split(
@@ -20,129 +20,13 @@ impl Sheet {
                 self.offers(tape, *i);
             }
             (Puzzle::Decision(desk), Phase::Choose(i)) => {
-                self.goal(board.objective);
-                if wide && let Some(market) = desk.bid_market() {
-                    self.wide_bids(*desk, market, *i);
-                } else {
-                    self.para(Body, board.brief);
-                    self.decisions(*desk, *i);
-                }
+                self.decisions(board.objective, *desk, *i)
             }
             (Puzzle::Path(tape), Phase::Arrange(plan)) => self.plan(app, tape, plan),
             (_, Phase::Result(receipt)) => self.result(app, receipt),
             (Puzzle::Decision(_), Phase::Arrange(_)) => {
                 unreachable!("desk choices have no price path")
             }
-        }
-    }
-
-    fn decisions(&mut self, desk: Desk, choice: usize) {
-        self.gap();
-        match desk {
-            Desk::Storm | Desk::Surplus | Desk::BuyBack => {
-                let market = desk.bid_market().expect("a bidding desk has a market");
-                let loan = market.loan;
-                self.line(
-                    Heading,
-                    format!(
-                        "Principal {}    Due {}    Paid put {}",
-                        loan.principal,
-                        loan.due(),
-                        market.put
-                    ),
-                );
-                if self.height >= 28 {
-                    self.line(
-                        Net,
-                        format!(
-                            "{} tokens    ${} strike    ${} settlement    {} premium",
-                            loan.tokens, loan.strike, market.reference, loan.premium
-                        ),
-                    );
-                }
-                self.line(
-                    Body,
-                    if desk == Desk::BuyBack {
-                        "Only the winning bidder gets the tokens after default."
-                    } else {
-                        "Rival limit $29. The paid put stays locked until a sale."
-                    },
-                );
-            }
-            Desk::Credit => {
-                self.rule("LENDER   /   100 TOKENS   /   100 PUTS REQUIRED");
-                self.line(Net, "$90 strike    $125 premium    10% APR for 7 days");
-                self.line(
-                    Heading,
-                    "    PRINCIPAL      INTEREST      DUE AT SALE     PUTS",
-                );
-            }
-            Desk::Headroom => {
-                self.rule("BORROW THE MAXIMUM   /   7 DAYS AT 10% APR");
-                self.line(
-                    Net,
-                    "Screen prices a small trade. Full covers all 100 puts.",
-                );
-                self.line(
-                    Heading,
-                    "    STRIKE    SCREEN    FULL     PRINCIPAL     CASH TODAY",
-                );
-            }
-        }
-        let choices = desk.choices();
-        let room = self.remaining().saturating_sub(choices.len());
-        let action = match desk {
-            Desk::Storm | Desk::Surplus => "bid",
-            Desk::BuyBack => "commit",
-            Desk::Credit => "fund",
-            Desk::Headroom => "borrow",
-        };
-        self.controls = format!(
-            "1-{} or ↑↓ select   [ENTER] {action}   [H] hint   [V] bill",
-            choices.len()
-        );
-        let selected = choices[choice];
-        if let Some(market) = desk.bid_market() {
-            if let Choice::Limit(limit) = selected
-                && matches!(desk, Desk::Storm | Desk::Surplus)
-            {
-                self.auction_chart(market, selected, room.saturating_sub(1));
-                self.lot_limits(&choices, choice, market.loan.tokens, limit);
-                return;
-            }
-            self.auction_chart(market, selected, room);
-        }
-        for (i, option) in choices.iter().copied().enumerate() {
-            let name = match option {
-                Choice::Limit(limit) => format!(
-                    "Default and bid   ${limit}/token   ${} lot limit",
-                    limit * desk.loan().tokens
-                ),
-                Choice::Repay => "Repay in grace and claim the put".into(),
-                Choice::Walk => "Default and walk away".into(),
-                Choice::Fund { loan, available } => format!(
-                    "{:<15}{:<14}{:<16}{available}/{}",
-                    loan.principal.to_string(),
-                    loan.interest(7).to_string(),
-                    loan.due().to_string(),
-                    loan.tokens
-                ),
-                Choice::Borrow { loan, screen } => format!(
-                    "{:<10}{:<10}{:<9}{:<14}{}",
-                    format!("${}", loan.strike),
-                    screen.to_string(),
-                    loan.premium.to_string(),
-                    loan.principal.to_string(),
-                    loan.cash()
-                ),
-            };
-            let mark = if choice == i { ">" } else { " " };
-            self.choice(choice == i, format!("{mark} {} {name}", i + 1));
-        }
-        match selected {
-            Choice::Borrow { loan, .. } => self.quote_panel(loan, room),
-            Choice::Fund { loan, available } => self.credit_timeline(loan, available, room),
-            Choice::Repay | Choice::Walk | Choice::Limit(_) => {}
         }
     }
 
@@ -341,3 +225,144 @@ impl Sheet {
         self.controls = "Enter skip replay".into();
     }
 }
+pub(super) fn below_minimum(market: Auction) -> String {
+    format!(
+        "Below minimum of {}",
+        usd(market.unit_ask(market.curve.seconds()))
+    )
+}
+
+pub(super) fn choice_keys(enabled: &[usize]) -> String {
+    match enabled {
+        [first, .., last] if last - first + 1 == enabled.len() => {
+            format!("{}–{}", first + 1, last + 1)
+        }
+        _ => enabled
+            .iter()
+            .map(|i| (i + 1).to_string())
+            .collect::<Vec<_>>()
+            .join(","),
+    }
+}
+
+impl Sheet {
+    fn decisions(&mut self, goal: &str, d: Desk, index: usize) {
+        self.goal(goal);
+        let choices = d.choices();
+        let enabled = d.available_choices();
+        let lender = matches!(d, Desk::Storm | Desk::Surplus);
+        if lender {
+            let m = d.bid_market().unwrap();
+            let owed = if d == Desk::Storm {
+                m.loan.principal
+            } else {
+                m.loan.due()
+            };
+            self.para(
+                Body,
+                &format!(
+                    "{} {} - {} put paid = {} left.",
+                    if d == Desk::Storm {
+                        "You lent"
+                    } else {
+                        "You are owed"
+                    },
+                    usd(owed),
+                    usd(m.put),
+                    usd(d.outstanding())
+                ),
+            );
+            self.rule("PICK A SALE PRICE PER TOKEN");
+        } else if d == Desk::Credit {
+            let c = d.credit_sale();
+            self.para(Body,&format!("The put is late. The sale brings {} x {} = {}. You need one put per token to lend.",c.market.loan.tokens,usd(c.unit_price()),usd(c.sale.price)));
+            self.rule("PICK A LOAN      DUE AT SALE       PUTS AVAILABLE");
+        } else if d == Desk::BuyBack {
+            self.para(Body,&format!("Repay or try to buy back the lot after default. Your rival bids ${} and wins ties.",d.rival_limit().unwrap()));
+            self.rule("CHOOSE HOW TO KEEP THE TOKENS");
+        } else {
+            self.para(Body,"A put pays for each dollar below the put strike. The last two columns show what the put pays.");
+            let (low, high) = Desk::HEADROOM_FORECAST;
+            self.rule(&format!(
+                "PUT STRIKE    PUT COST    CASH TODAY    AT ${low}   AT ${high}"
+            ));
+        }
+        for (i, c) in choices.iter().enumerate() {
+            let blocked = !enabled.contains(&i);
+            let line = match *c {
+                Choice::Limit(limit) if blocked => {
+                    format!("${limit}   {}", below_minimum(d.bid_market().unwrap()))
+                }
+                Choice::Limit(limit) if lender => format!("${limit}"),
+                Choice::Limit(limit) => format!(
+                    "Bid ${limit} each. Spend {} if you win.",
+                    usd(d.bid_market().unwrap().preview_bid(limit).unwrap().price)
+                ),
+                Choice::Repay => format!(
+                    "Repay. You spend {} and keep the tokens.",
+                    usd(d.repay_cost())
+                ),
+                Choice::Walk => "Walk away. Spend $0 and give up the tokens.".into(),
+                Choice::Fund { loan, available } => format!(
+                    "Loan {}       {:>10}          {available}/{}  {}",
+                    i + 1,
+                    usd(loan.due()),
+                    loan.tokens,
+                    if blocked { "Missing puts" } else { "" }
+                ),
+                Choice::Borrow { loan, .. } => format!(
+                    "${:<8}{:>10}{:>14}{:>11}{:>9}",
+                    loan.strike,
+                    usd(loan.premium),
+                    usd(loan.cash()),
+                    strikes::payout(loan, Desk::HEADROOM_FORECAST.0),
+                    strikes::payout(loan, Desk::HEADROOM_FORECAST.1)
+                ),
+            };
+            self.ink_choice(
+                if i == index {
+                    Selected
+                } else if blocked {
+                    Dim
+                } else {
+                    Body
+                },
+                format!(
+                    "{}{}  {line}",
+                    if blocked {
+                        "×"
+                    } else if i == index {
+                        "▸"
+                    } else {
+                        " "
+                    },
+                    i + 1
+                ),
+            );
+        }
+        if lender && let Choice::Limit(limit) = choices[index] {
+            let m = d.bid_market().unwrap();
+            let sale = m.preview_bid(limit).unwrap();
+            self.line(
+                Bright,
+                format!(
+                    "${limit} x {} tokens = {}   ◆ selected sale",
+                    m.loan.tokens,
+                    usd(sale.price)
+                ),
+            );
+            self.rows.extend(
+                bidding::ask_curve(
+                    self.width,
+                    self.remaining().saturating_sub(2).clamp(5, 12),
+                    m,
+                    Some(sale),
+                )
+                .rows(),
+            );
+        }
+    }
+}
+use super::usd;
+use super::{bidding, strikes};
+use floor_engine::auction::Auction;
