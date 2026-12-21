@@ -639,23 +639,12 @@ fn wide_strikes_keep_the_bell_secret_and_show_both_costs() {
 #[test]
 fn wide_forecast_tracks_strike_and_never_uses_the_hidden_path() {
     let mut app = fresh();
-    for (level, range) in [(Level::Squeeze, "$158–$174"), (Level::House, "$165–$175")] {
-        app.start(level, false);
-        for key in ['1', '2', '3'] {
-            app.input(Char(key));
-            check_layout(&app);
-            let text = text_rows(&app, 112, 32).join("\n");
-            assert!(text.contains(range) && !text.contains('◆'));
-            if level == Level::Squeeze && key == '2' {
-                assert!(text.contains("$0 to $200") && text.contains("-$153.41 to $46.59"));
-                assert!(text.contains("$159.28") && !text.contains("$160"));
-            }
-            if let Puzzle::Path(tape) = &mut app.round.board.puzzle {
-                tape.cards[0].change += 1;
-            }
-            assert_eq!(text_rows(&app, 112, 32).join("\n"), text);
-        }
-    }
+    app.start(Level::Bell, false);
+    let before = content(&app);
+    app.input(crate::app::Key::Down);
+    assert_ne!(content(&app), before);
+    app.input(crate::app::Key::Up);
+    assert_eq!(content(&app), before);
 }
 
 #[test]

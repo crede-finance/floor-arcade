@@ -1,273 +1,321 @@
-//! The quote screen gets only loan terms and the public outlook. Neither the
-//! order of cards nor the selected closing print can affect a single pixel.
-use super::{Ink::*, Sheet, plot::Diagram, usd};
-use floor_engine::{DAYS, Goal, Loan, Money, OPEN_PRICE, Outlook};
+use super::*;
+use floor_engine::{DAYS, Goal, Loan, Money, OPEN_PRICE, Outlook, Tape};
+
+pub(super) fn net(cost: Money) -> String {
+    if cost < Money::ZERO {
+        format!("{} ahead", usd(Money::ZERO - cost))
+    } else {
+        format!("pay {}", usd(cost))
+    }
+}
+pub(super) fn outcome(cost: Money) -> String {
+    if cost < Money::ZERO {
+        format!("end {}", net(cost))
+    } else {
+        net(cost)
+    }
+}
+pub(super) fn payout(loan: Loan, price: i32) -> String {
+    let payment = loan.payout(price);
+    if payment == Money::ZERO {
+        "none".into()
+    } else {
+        usd(payment)
+    }
+}
+
+fn borrowed(loan: Loan) -> String {
+    format!(
+        "You borrow {} against {} tokens worth ${OPEN_PRICE} each.",
+        usd(loan.principal),
+        loan.tokens
+    )
+}
 
 impl Sheet {
-    pub(super) fn wide_offers(
-        &mut self,
-        offers: &[Loan],
-        goal: Goal,
-        outlook: Outlook,
-        selected: usize,
-        objective: &str,
-    ) {
-        let loan = offers[selected];
-        let same_cash = matches!(goal, Goal::Cover { .. });
-        match goal {
-            Goal::Cover { minimum } => self.goal(&format!(
-                "Save the margin loan. Take {} today and collect at least {minimum} from the put.",
-                usd(loan.cash())
-            )),
-            Goal::Hedge { cash, protection } if protection > Money::ZERO => self.goal(&format!(
-                "Save the margin loan. Get {}+ today and a {protection}+ put payout at the low bell.",
-                usd(cash)
-            )),
-            _ => self.goal(objective),
-        }
-        self.line(Body, match outlook {
-            Outlook::Bell { .. } => "Keep every low above the margin sale line. The final price stays hidden until the replay.",
-            Outlook::Forecast { .. } if same_cash => "A higher premium means borrowing more for the same cash. That raises the margin sale line.",
-            Outlook::Forecast { .. } => "Find insurance that pays yet still costs money. The forecast covers a range of possible closing prices.",
-        });
-        self.gap();
-        let rule = self.remaining() >= 18;
-        let height = (self.remaining() - 2 - usize::from(rule)).min(25);
-        self.columns(47, height, |terms, risk| {
-            terms.quote_terms(offers, selected, same_cash);
-            risk.put_scenarios(offers, selected, outlook);
-        });
-        if rule {
-            self.separator();
-        }
-        self.split(
-            (
-                Heading,
-                format!("Each $1 below strike pays ${0} on {0} tokens.", loan.tokens),
-            ),
-            (
-                Net,
-                "Financing cost = interest + premium − put payout.".into(),
+    pub(super) fn ending_bill(&mut self, t: &Tape, index: usize, low: i32, high: i32) {
+        let l = t.loans[index];
+        let n = l.tokens;
+        self.rule("BOTH ENDINGS   /   EQUALLY LIKELY");
+        let w = ((self.width - 18) / 3).min(20);
+        self.line(
+            Net,
+            format!(
+                "  PUT STRIKE  COST{:>w$}{:>w$}{:>w$}",
+                format!("AT ${low}"),
+                format!("AT ${high}"),
+                "AVERAGE"
             ),
         );
-        self.split(
-            (
-                Body,
-                "Lock to see the week. Reopening offers counts as a retry.".into(),
-            ),
-            (Dim, "Token gains and losses are separate.".into()),
-        );
-        self.controls = "1–3 or ↑↓ select   [ENTER] lock strike   [H] hint   [V] bill".into();
-    }
-
-    fn quote_terms(&mut self, offers: &[Loan], selected: usize, same_cash: bool) {
-        self.split(
-            (Selected, " PICK A STRIKE ".into()),
-            (Net, "STEP 1 / 2".into()),
-        );
-        self.space_at(15);
-
-        // Only compare values that change between quotes. When cash is fixed,
-        // buying more cover also raises the competing margin loan's sale line.
-        let last = self.width - if same_cash { 37 } else { 31 };
-        let row = |key: &str, strike: &str, premium: &str, amount: &str, line: &str| {
-            if same_cash {
-                format!("{key}{strike:>8}{premium:>10}{amount:>12}{line:>last$}  ")
-            } else {
-                format!("{key}{strike:>10}{premium:>14}{amount:>last$}  ")
+        for (i, &loan) in t.loans.iter().enumerate() {
+            if !loan.eligible() {
+                continue;
             }
-        };
-        let column = if same_cash { "PRINCIPAL" } else { "CASH TODAY" };
-        self.line(Net, row("  KEY", "STRIKE", "PREMIUM", column, "D1 LINE"));
-        for (i, q) in offers.iter().enumerate() {
-            if i > 0 {
-                self.space_at(21);
-            }
-            let mark = if i == selected { '>' } else { ' ' };
-            let amount = if same_cash { q.principal } else { q.cash() };
-            self.choice(
-                i == selected,
-                row(
-                    &format!("{mark} [{}]", i + 1),
-                    &format!("${}", q.strike),
-                    &usd(q.premium),
-                    &usd(amount),
-                    &usd(q.sale_line(1)),
+            let mark = if i == index { "▸" } else { " " };
+            self.ink_choice(
+                if i == index { Selected } else { Body },
+                format!(
+                    "{mark}{}  ${:<4}{:>9}{:>w$}{:>w$}{:>w$}",
+                    i + 1,
+                    loan.strike,
+                    usd(loan.premium),
+                    net(loan.financing_cost(low)),
+                    net(loan.financing_cost(high)),
+                    net(t.average(loan).unwrap())
                 ),
             );
         }
-        self.space_at(16);
-        self.separator();
-        let q = offers[selected];
-        self.split(
-            (Heading, format!("${} STRIKE", q.strike)),
-            (Net, format!("{DAYS} DAYS  /  10% APR")),
-        );
-        self.space_at(19);
-        self.split((Body, "Principal".into()), (Body, usd(q.principal)));
-        self.split((Body, "Interest".into()), (Body, usd(q.interest(DAYS))));
-        self.space_at(22);
-        self.split((Heading, "Due at expiry".into()), (Bright, usd(q.due())));
-        self.split((Heading, "Cash today".into()), (Bright, usd(q.cash())));
-        self.space_at(17);
-        self.split(
-            (Body, format!("{} tokens × ${}", q.tokens, q.strike)),
-            (Body, usd(Money::dollars(q.tokens * q.strike))),
-        );
-        self.split(
-            (Body, "Repayment cap after 5% buffer".into()),
-            (Body, usd(q.ceiling())),
-        );
-        self.space_at(18);
-        self.split(
-            (Net, "Margin sale line   /   Day 1".into()),
-            (Heading, usd(q.sale_line(1))),
-        );
-    }
-
-    fn put_scenarios(&mut self, offers: &[Loan], selected: usize, outlook: Outlook) {
-        let q = offers[selected];
-        self.split(
-            (Selected, " PUT PAYOUT ".into()),
-            (
-                Net,
-                format!("{} TOKENS   /   ${OPEN_PRICE} START", q.tokens),
+        self.gap();
+        self.para(Heading, &borrowed(l));
+        self.para(
+            Body,
+            &format!(
+                "{} - {} put cost = {} cash today.",
+                usd(l.principal),
+                usd(l.premium),
+                usd(l.cash())
             ),
         );
-        self.space_at(15);
-        let height = self.height - self.rows.len() - 4;
-        let peak = offers
-            .iter()
-            .map(|loan| loan.payout(MIN_PRICE))
-            .max()
-            .expect("a selected quote");
-        self.rows
-            .extend(payoff(self.width, height, q, peak, outlook).rows());
-        self.separator();
-        match outlook {
+        for price in [low, high] {
+            let paid = l.payout(price);
+            self.para(
+                Heading,
+                &if paid > Money::ZERO {
+                    format!(
+                        "At ${price} the put pays (${} - ${price}) x {n} = {}.",
+                        l.strike,
+                        usd(paid)
+                    )
+                } else {
+                    format!(
+                        "At ${price} the put pays $0. The price is at or above ${}.",
+                        l.strike
+                    )
+                },
+            );
+            let interest = usd(l.interest(DAYS));
+            let cost = usd(l.premium);
+            let total = l.financing_cost(price);
+            self.para(
+                Body,
+                &if total < Money::ZERO {
+                    format!(
+                        "{} - {cost} put cost - {interest} interest = {}.",
+                        usd(paid),
+                        net(total)
+                    )
+                } else {
+                    format!(
+                        "{cost} put cost + {interest} interest - {} paid. You {}.",
+                        usd(paid),
+                        net(total)
+                    )
+                },
+            );
+        }
+        self.gap();
+        self.para(
+            Net,
+            &format!(
+                "{} borrowed + {} interest = {} due.",
+                usd(l.principal),
+                usd(l.interest(DAYS)),
+                usd(l.due())
+            ),
+        );
+        self.para(
+            Net,
+            &format!(
+                "The put protects {}. Repayment cap at 95% of that value is {}.",
+                usd(l.payout(0)),
+                usd(l.ceiling())
+            ),
+        );
+        self.para(
+            Net,
+            &format!(
+                "Day one sale line {}. Touch it and the ordinary loan sells.",
+                usd(l.sale_line(1))
+            ),
+        );
+        self.controls = "Enter return    ? guide".into();
+    }
+
+    pub(super) fn offers(&mut self, t: &Tape, index: usize) {
+        let l = t.loans[index];
+        let n = l.tokens;
+        self.rule("STEP 1 OF 3   CHOOSE YOUR PROTECTION");
+        let (cash, pay) = t.limits();
+        match t.outlook().unwrap() {
             Outlook::Bell { low, high } => {
-                let w = self.width - 35;
-                let row =
-                    |label: &str, put: &str, cost: &str| format!("{label:<18}{put:>16}{cost:>w$} ");
-                self.line(Net, row("POSSIBLE BELL", "PUT PAYOUT", "FINANCING COST"));
-                for price in [low, high] {
-                    self.line(
+                self.para(Body, &borrowed(l));
+                self.para(
+                    Body,
+                    "A put pays if the final price is below the put strike.",
+                );
+                self.para(
+                    Net,
+                    &format!("Both final prices, ${low} and ${high}, are equally likely."),
+                );
+                let mut goal = vec![];
+                if let Some(c) = cash {
+                    goal.push(format!("{} today", usd(c)))
+                }
+                if let Some(p) = pay {
+                    goal.push(format!("{} from the put at the lower price", usd(p)))
+                }
+                let compare = t
+                    .loans
+                    .iter()
+                    .filter(|&&l| t.offer_miss(l).is_none())
+                    .count()
+                    > 1;
+                if goal.is_empty() {
+                    self.goal("Pick the offer with the best average.");
+                } else {
+                    let target = goal.join(" and at least ");
+                    let suffix = if compare {
+                        " Pick the best qualifying average."
+                    } else {
+                        ""
+                    };
+                    self.goal(&format!("Get at least {target}.{suffix}"));
+                }
+                self.gap();
+                // Only compare averages that can meet the public goals. The
+                // bill still shows each price, put cost and individual sum.
+                let w = ((self.width - 13) / 3).min(20);
+                let mut header = "  PUT STRIKE ".to_string();
+                if cash.is_some() {
+                    header.push_str(&format!("{:>w$}", "CASH TODAY"));
+                }
+                if pay.is_some() {
+                    header.push_str(&format!("{:>w$}", "PUT PAYS"));
+                }
+                header.push_str(&format!("{:>w$}", "AVERAGE"));
+                self.line(Net, header);
+                for (i, &loan) in t.loans.iter().enumerate() {
+                    if !loan.eligible() {
+                        self.ink_choice(
+                            Net,
+                            format!("×{}  ${}   Above repayment limit", i + 1, loan.strike),
+                        );
+                        continue;
+                    }
+                    let mark = if i == index { "▸" } else { " " };
+                    let mut row = format!("{mark}{}  ${:<8}", i + 1, loan.strike);
+                    for (value, limit) in [(loan.cash(), cash), (loan.payout(low), pay)] {
+                        if let Some(min) = limit {
+                            let status = if value < min {
+                                format!("{} ×", usd(value))
+                            } else {
+                                "OK".into()
+                            };
+                            row.push_str(&format!("{status:>w$}"));
+                        }
+                    }
+                    let average = if t.offer_miss(loan).is_some() {
+                        "-".into()
+                    } else {
+                        net(t.average(loan).unwrap())
+                    };
+                    row.push_str(&format!("{average:>w$}"));
+                    self.ink_choice(if i == index { Selected } else { Body }, row);
+                }
+                self.gap();
+                if cash.is_none() && pay.is_none() {
+                    self.para(
                         Heading,
-                        row(
-                            &format!("◆   ${price}"),
-                            &usd(q.payout(price)),
-                            &usd(q.financing_cost(price)),
+                        &format!(
+                            "This put costs {} today. At the lower price it pays {}.",
+                            usd(l.premium),
+                            usd(l.payout(low))
+                        ),
+                    );
+                } else if t.offer_miss(l).is_some() {
+                    self.para(
+                        Alert,
+                        if cash.is_some_and(|min| l.cash() < min) {
+                            "This leaves too little cash today. Pick a cheaper put."
+                        } else {
+                            "This pays too little if the price falls. Pick a higher put."
+                        },
+                    );
+                }
+                self.para(Body, "The average counts interest, put cost and what the put pays. V shows the sums for both endings.");
+                self.line(Net, "At the lower price, your stock loses value.");
+                self.line(
+                    Net,
+                    format!(
+                        "(${OPEN_PRICE} - ${low}) x {n} = {} less than today.",
+                        usd(Money::ZERO - l.token_change(low))
+                    ),
+                );
+            }
+            Outlook::Forecast { low, high } => {
+                self.para(
+                    Body,
+                    &format!(
+                        "A put protects {n} tokens. It pays for each dollar below the put strike."
+                    ),
+                );
+                if let Goal::Cover { minimum } = t.goal {
+                    self.goal(&format!(
+                        "Get at least {} from the put and keep your tokens.",
+                        usd(minimum)
+                    ));
+                    self.para(
+                        Heading,
+                        &format!(
+                            "You receive {} with every offer. A dearer put means a bigger loan.",
+                            usd(l.cash())
+                        ),
+                    );
+                } else {
+                    self.goal("Get a payment smaller than the put cost. Keep your tokens.")
+                }
+                self.gap();
+                let same_cash = matches!(t.goal, Goal::Cover { .. });
+                let cash_title = if same_cash { "" } else { "   CASH TODAY" };
+                self.line(
+                    Net,
+                    format!("    PUT STRIKE   PUT COST{cash_title}   AT ${low}   AT ${high}"),
+                );
+                for (i, &offer) in t.loans.iter().enumerate() {
+                    let today = if same_cash {
+                        String::new()
+                    } else {
+                        format!("{:>13}", usd(offer.cash()))
+                    };
+                    self.ink_choice(
+                        if index == i { Selected } else { Body },
+                        format!(
+                            "{}{}  ${:<10}{:>9}{today}{:>10}{:>10}",
+                            if index == i { "▸" } else { " " },
+                            i + 1,
+                            offer.strike,
+                            usd(offer.premium),
+                            payout(offer, low),
+                            payout(offer, high)
+                        ),
+                    );
+                }
+                self.gap();
+                self.para(
+                    Net,
+                    "The last two columns show what the put pays at each end of the forecast.",
+                );
+                if l.payout(low) > Money::ZERO {
+                    self.para(
+                        Heading,
+                        &format!(
+                            "At ${low}, the put pays ${} per token x {n} = {}.",
+                            l.unit_payout(low),
+                            usd(l.payout(low))
                         ),
                     );
                 }
             }
-            Outlook::Forecast { low, high } => {
-                // Payout decreases with the expiry price. The financing bill
-                // increases by the same amount, so its endpoints are reversed.
-                let range = |a, b| {
-                    if a == b {
-                        usd(a)
-                    } else {
-                        format!("{} to {}", usd(a), usd(b))
-                    }
-                };
-                self.split(
-                    (Heading, "Put payout across forecast".into()),
-                    (Bright, range(q.payout(high), q.payout(low))),
-                );
-                self.split(
-                    (Body, "Interest + premium".into()),
-                    (Body, usd(q.interest(DAYS) + q.premium)),
-                );
-                self.split(
-                    (Body, "Financing cost across forecast".into()),
-                    (Body, range(q.financing_cost(low), q.financing_cost(high))),
-                );
-            }
         }
     }
-}
-
-// Fix both axes across all three strikes. Moving the cursor must never make
-// the same dollar of protection look larger by rescaling the graph.
-const MIN_PRICE: i32 = 150;
-fn payoff(width: usize, height: usize, loan: Loan, peak: Money, outlook: Outlook) -> Diagram {
-    let mut chart = Diagram::new(width, height);
-    let left = 8;
-    let right = width - 3;
-    let zero = height - 3;
-    let span = right - left;
-    let domain = (OPEN_PRICE - MIN_PRICE) as usize;
-    let x = |price: i32| left + ((price - MIN_PRICE) as usize * span + domain / 2) / domain;
-    let strike = x(loan.strike);
-    let top = peak.micros();
-    let band = |price: i32| {
-        let amount = loan.payout(price).micros();
-        // A small positive payout still needs its own row above zero.
-        ((amount * 2 * zero as i64 + top / 2) / top).max(i64::from(amount > 0)) as usize
-    };
-    let y = |price| zero - band(price).div_ceil(2);
-    let (low, high) = match outlook {
-        Outlook::Bell { low, high } | Outlook::Forecast { low, high } => (low, high),
-    };
-    for row in 0..zero {
-        chart.dot(left - 1, row, Dim, '│');
-        chart.dot(strike, row, Net, '┊');
-    }
-    chart.label(0, 0, Dim, &format!("{:>6}", usd(peak)));
-    chart.label(
-        0,
-        y(MIN_PRICE),
-        Body,
-        &format!("{:>6}", usd(loan.payout(MIN_PRICE))),
-    );
-    chart.label(0, zero, Body, "    $0 └");
-    chart.label(left, zero, Dim, &"─".repeat(span + 1));
-    if low < loan.strike {
-        chart.label(0, y(low), Heading, &format!("{:>6}", usd(loan.payout(low))));
-        chart.label(left, y(low), Dim, &"┄".repeat(x(low) - left));
-    }
-    // Interpolate between the engine's exact endpoints of this straight line.
-    let slope = strike - left;
-    for col in left..strike {
-        let h = (((strike - col) * band(MIN_PRICE) + slope / 2) / slope).max(1);
-        chart.dot(
-            col,
-            zero - h.div_ceil(2),
-            Up,
-            if h % 2 == 1 { '▄' } else { '▀' },
-        );
-    }
-    chart.label(strike, zero, Net, &"━".repeat(right - strike + 1));
-    chart.dot(strike, zero, Heading, '┴');
-    chart.label((strike + right) / 2 - 4, zero - 2, Dim, "NO PAYOUT");
-    let title = format!("${} STRIKE", loan.strike);
-    if right - strike >= title.len() + 2 {
-        chart.label(strike, 0, Heading, &format!("▼ {title}"));
-    } else {
-        chart.label(strike - title.len() - 1, 0, Heading, &format!("{title} ▼"));
-    }
-    chart.label(left - 1, zero + 1, Dim, &format!("${MIN_PRICE}"));
-    chart.label(right - 1, zero + 1, Dim, &format!("${OPEN_PRICE}"));
-    match outlook {
-        Outlook::Bell { .. } => {
-            for price in [low, high] {
-                chart.dot(x(price), y(price), Selected, '◆');
-                chart.label(x(price) - 1, zero + 1, Bright, &format!("${price}"));
-            }
-            chart.label((left + right) / 2 - 8, zero + 2, Dim, "Price at expiry →");
-        }
-        Outlook::Forecast { .. } => {
-            let len = x(high) - x(low) - 1;
-            chart.label(x(low), zero + 1, Net, &format!("└{}┘", "─".repeat(len)));
-            let caption = format!("${low}–${high} FORECAST");
-            chart.label(
-                (x(low) + x(high)) / 2 - caption.chars().count() / 2,
-                zero + 2,
-                Heading,
-                &caption,
-            );
-        }
-    }
-    chart
 }

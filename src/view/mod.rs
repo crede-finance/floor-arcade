@@ -137,6 +137,10 @@ impl Sheet {
         self.rows.push(aligned(self.width, left, right));
     }
 
+    fn ink_choice(&mut self, ink: Ink, text: String) {
+        self.line(ink, format!("{text:<width$}", width = self.width));
+    }
+
     fn choice(&mut self, selected: bool, text: String) {
         let ink = if selected { Selected } else { Body };
         self.line(ink, format!("{text:<width$}", width = self.width));

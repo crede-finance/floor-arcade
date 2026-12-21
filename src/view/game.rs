@@ -16,14 +16,7 @@ impl Sheet {
         self.gap();
         let wide = self.width >= WIDE;
         match (&board.puzzle, &round.phase) {
-            (Puzzle::Path(tape), Phase::Choose(i))
-                if wide && let Some(outlook) = tape.outlook() =>
-            {
-                self.wide_offers(&tape.loans, tape.goal, outlook, *i, board.objective);
-            }
             (Puzzle::Path(tape), Phase::Choose(i)) => {
-                self.goal(board.objective);
-                self.para(Body, board.brief);
                 self.offers(tape, *i);
             }
             (Puzzle::Decision(desk), Phase::Choose(i)) => {
@@ -47,56 +40,6 @@ impl Sheet {
                 unreachable!("desk choices have no price path")
             }
         }
-    }
-
-    fn offers(&mut self, tape: &Tape, choice: usize) {
-        self.gap();
-        self.rule("1 / 2   PICK A STRIKE   /   50 TOKENS AT $180");
-        self.line(
-            Dim,
-            "     STRIKE    PREMIUM    PRINCIPAL    CASH NOW    D1 LINE",
-        );
-        for (i, q) in tape.loans.iter().enumerate() {
-            let mark = if choice == i { ">" } else { " " };
-            self.choice(
-                i == choice,
-                format!(
-                    "{mark} {}  {:<10}{:<11}{:<13}{:<12}{}",
-                    i + 1,
-                    format!("${}", q.strike),
-                    q.premium.to_string(),
-                    q.principal.to_string(),
-                    q.cash().to_string(),
-                    q.sale_line(1)
-                ),
-            );
-        }
-        self.gap();
-        let loan = tape.loans[choice];
-        if let Finish::Bell { low, high, .. } = tape.finish {
-            self.line(Heading, "POSSIBLE BELL      PUT PAYOUT      FINANCING COST");
-            for price in [low, high] {
-                self.line(
-                    Body,
-                    format!(
-                        "   ${price:<15}{:<16}{}",
-                        loan.payout(price).to_string(),
-                        loan.financing_cost(price)
-                    ),
-                );
-            }
-        }
-        self.quote_panel(loan, self.remaining().saturating_sub(3));
-        self.line(
-            Net,
-            "Put payout = $50 per dollar below the strike at expiry.",
-        );
-        self.line(Net, "Financing cost = interest + premium - put payout.");
-        self.line(
-            Heading,
-            "Lock to see the week. R reopens offers as a retry.",
-        );
-        self.controls = "1-3 or ↑↓ select   [ENTER] lock strike   [H] hint   [V] bill".into();
     }
 
     fn decisions(&mut self, desk: Desk, choice: usize) {
