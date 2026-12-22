@@ -1,129 +1,92 @@
 use super::*;
-use floor_engine::last_bid::practice::{Route, SPOT_BID, five};
+use floor_engine::last_bid::practice::{Route, five};
 
 impl Panel {
-    pub(super) fn route(&mut self, route: Route) -> String {
-        let split = route == Route::Split;
-        let q = route.quote(false);
-        self.pair("FIVE MORE?   /   1 of 2", Net, "Recorded 15 Dec 2026");
-        self.blank();
-        self.pair_panels(|a, b| {
-            a.rule("FIND AN EXIT FOR 20 wNVDAx");
-            a.gap();
-            a.pair(
-                format!("HyperCore bid · 20 at {SPOT_BID}"),
-                Heading,
-                usd(q.benchmark),
-            );
-            a.pair("You paid 97%", Bright, usd(q.cost));
-            a.blank();
-            a.choice(!split, "1   All 20 via HYPE");
-            a.choice(split, "2   Split 5 direct / 15 via HYPE");
-            b.rule("LOCAL QUOTES   /   ELYSIUM");
-            b.gap();
-            let direct = if split { 5 } else { 0 };
-            for (name, n, value, ink) in [
-                ("Direct", direct, q.direct, Heading),
-                ("HYPE", 20 - direct, q.via_hype, Net),
-            ] {
-                let w = if b.width >= 60 { 29 } else { 20 };
-                let dots = n * w / 20;
-                b.rows.push(vec![
-                    (Body, format!("{name:<6} {n:>2}  ")),
-                    (ink, "█".repeat(dots)),
-                    (Ghost, "░".repeat(w - dots)),
-                    (
-                        Heading,
-                        format!(
-                            "{:>size$}",
-                            if n == 0 { "-".into() } else { usd(value) },
-                            size = b.width - w - 11
-                        ),
-                    ),
-                ]);
-            }
-            b.pair("Quoted proceeds", Heading, usd(q.proceeds()));
-            b.blank();
-            b.total("GROSS", q.gross());
-        });
-        self.blank();
+    pub(super) fn route(&mut self, r: Route) -> String {
+        let q = r.quote(false);
+        self.rule("WARM-UP   /   SELL ALL 20 TOKENS");
+        self.para(Body,"Recorded Elysium pool quotes, 15 Dec 2026. A separate practice purchase outside a Floor loan.");
         self.para(
-            Dim,
-            "Hypothetical purchase. Pool fees included. Gas and execution risk excluded.",
+            Heading,
+            &format!(
+                "You paid 97% of a {} HyperCore bid = {}.",
+                usd(q.benchmark),
+                usd(q.cost)
+            ),
         );
-        "←→ or 1-2 choose   Enter lock route".into()
-    }
-
-    pub(super) fn extra(&mut self, route: Route, buy: bool) -> String {
-        let first = route.quote(false);
-        let both = route.quote(true);
-        self.pair("FIVE MORE?   /   2 of 2", Net, "Before the sale");
-        self.blank();
+        self.para(Net, "Which route pays you more?");
+        self.gap();
         self.pair_panels(|a, b| {
-            a.rule("A SECOND LOT ARRIVES");
-            a.gap();
-            a.pair("Another 5 at 97%", Heading, usd(five().cost));
-            a.pair("Resale of 5 alone", Heading, usd(five().proceeds()));
-            a.total("FIVE ALONE", five().gross());
-            a.blank();
-            a.choice(!buy, "1   Pass on five");
-            a.choice(buy, "2   Buy five more");
-            b.rule("ONE SHARED HYPE ROUTE");
-            b.gap();
-            b.pair("HYPE leg now", Heading, usd(first.via_hype));
-            b.pair("With five more", Bright, usd(both.via_hype));
-            b.blank();
+            a.rule("CHOOSE A ROUTE");
+            a.choice(r == Route::ViaHype, "1   All 20 through the HYPE pool");
+            a.choice(
+                r == Route::Split,
+                "2   Five direct, 15 through the HYPE pool",
+            );
+            b.rule("YOUR SALE");
             b.para(
                 Body,
-                if route == Route::Split {
-                    "Five still go direct. Compare the extra proceeds with the extra cost."
-                } else {
-                    "All 25 would go through the same pools. How much does that add?"
-                },
+                &format!(
+                    "{} direct + {} through HYPE = {}.",
+                    usd(q.direct),
+                    usd(q.via_hype),
+                    usd(q.proceeds())
+                ),
+            );
+            b.para(
+                Heading,
+                &format!("That means {} before network fees.", profit(q.gross())),
             );
         });
-        "←→ or 1-2 choose   Enter sell inventory   R restart".into()
+        "←→ or 1-2 choose   Enter confirm".into()
     }
-
-    pub(super) fn ticket(&mut self, route: Route, buy: bool) -> String {
-        let a = route.quote(false);
-        let b = route.quote(true);
-        let q = route.quote(buy);
-        self.pair(
-            "PRACTICE   /   TRADE TICKET",
-            Net,
-            if buy {
-                "Bought five more"
-            } else {
-                "Passed on five"
-            },
+    pub(super) fn extra(&mut self, r: Route, buy: bool) -> String {
+        self.rule("WARM-UP   /   FIVE MORE?");
+        self.para(Body,"You have not sold the first 20 yet. Larger sales get a lower price per token in the same pool.");
+        self.para(
+            Heading,
+            "Buy five more only if selling them adds more than they cost.",
         );
-        self.blank();
-        self.pair_panels(|left, right| {
-            left.rule("YOUR TRADE");
-            left.gap();
-            left.pair("Tokens sold", Heading, q.tokens.to_string());
-            left.pair("Paid", Body, usd(q.cost));
-            left.pair("Sale quote", Heading, usd(q.proceeds()));
-            left.total("GROSS", q.gross());
-            right.rule("WHAT CHANGED?");
-            right.gap();
-            right.pair("Extra proceeds", Heading, usd(b.proceeds() - a.proceeds()));
-            right.pair("Extra cost", Body, usd(b.cost - a.cost));
-            right.total("ADDING FIVE", b.gross() - a.gross());
-            right.blank();
-            right.pair(
-                "20 via HYPE",
-                Body,
-                signed(Route::ViaHype.quote(false).gross()),
-            );
-            right.pair("20 split", Win, signed(Route::Split.quote(false).gross()));
+        self.gap();
+        self.pair_panels(|a, b| {
+            a.rule("BEFORE THE SALE");
+            a.choice(!buy, "1   Pass");
+            a.choice(buy, format!("2   Buy five more for {}", usd(five().cost)));
+            b.rule("RECORDED ELYSIUM QUOTES");
+            b.pair("Sell 20", Net, usd(r.quote(false).proceeds()));
+            b.pair("Sell 25", Net, usd(r.quote(true).proceeds()));
         });
-        self.blank();
+        "←→ or 1-2 choose   Enter sell   R restart".into()
+    }
+    pub(super) fn ticket(&mut self, r: Route, buy: bool) -> String {
+        let q = r.quote(buy);
+        self.rule("WARM-UP   /   YOUR RESULT");
+        self.para(
+            Heading,
+            &format!(
+                "{} sale - {} paid means {} before network fees.",
+                usd(q.proceeds()),
+                usd(q.cost),
+                profit(q.gross())
+            ),
+        );
         self.para(
             Body,
-            "Two lots share the same pool depth. Practice stays separate from your scored shifts.",
+            &format!(
+                "Five extra tokens add {} to the sale and cost {}.",
+                usd(r.extra_sale()),
+                usd(five().cost)
+            ),
         );
-        "Enter play LB-01    R retry practice    M menu".into()
+        self.gap();
+        self.para(
+            Net,
+            if r == Route::Split && !buy {
+                "You found the best sale. Try the first fictional auction."
+            } else {
+                "Try splitting the sale and passing on the extra five."
+            },
+        );
+        "Enter round 1   R retry   M menu".into()
     }
 }

@@ -1,20 +1,48 @@
 //! Navigation and local preferences. A committed step is represented by
 //! the engine value required to take the next step. Hints never submit.
-use floor_arcade::{sound::Cue, terminal::Key, theme::Theme};
+use floor_arcade::{
+    PlayerRole,
+    feedback::{Award, Lights, Scene},
+    sound::{Cue, Music, Track},
+    terminal::Key,
+    theme::Theme,
+};
 use floor_engine::{
     Money,
     last_bid::{Bid, Exit, Fills, LateRecovery, Position, Receipt, SHIFTS, Shift, practice::Route},
+    usd,
 };
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Profile {
-    // Required so an accidental --save pointing at Wick Shift fails closed.
+    #[serde(default)]
+    pub warmed_up: bool,
     pub best_micros: [Option<i64>; SHIFTS.len()],
+    // Preserve scores for the earlier generator without comparing
+    // different puzzles that happen to share a code.
+    #[serde(
+        default,
+        rename = "markets",
+        skip_serializing_if = "std::collections::BTreeMap::is_empty"
+    )]
+    old_markets: std::collections::BTreeMap<u16, [Option<i64>; SHIFTS.len()]>,
+    #[serde(default, rename = "markets_v2")]
+    pub markets: std::collections::BTreeMap<u16, [Option<i64>; SHIFTS.len()]>,
     pub theme: Theme,
     pub muted: bool,
-    pub music_off: bool,
+    #[serde(default, alias = "music_off", deserialize_with = "Music::read")]
+    pub music: Music,
+}
+
+impl Profile {
+    pub fn cleared(&self, code: u16) -> usize {
+        SHIFTS
+            .into_iter()
+            .filter(|&s| best(self, code, s).is_some_and(|n| n >= s.target()))
+            .count()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,12 +82,14 @@ impl Page {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Overlay {
     Help,
-    Hint,
+    Bill,
     Vault,
     Quit,
+    Abandon,
+    PassBoth,
     Card,
 }
 
@@ -68,6 +98,7 @@ pub enum Effect {
     Exit,
     Print,
     Play(Cue),
+    Delivery(Cue),
     Mute,
 }
 
@@ -80,11 +111,13 @@ pub enum Turn {
 pub struct App {
     pub profile: Profile,
     pub theme: Option<Theme>,
-    pub music: bool,
+    pub music: Music,
+    pub award: Award,
+    pub lights: Lights,
     pub muted: bool,
     pub warning: Option<&'static str>,
-    pub menu: usize,
     pub shift: Shift,
+    pub code: u16,
     pub turn: Turn,
     pub page: Page,
     pub overlay: Option<Overlay>,
@@ -94,29 +127,52 @@ pub struct App {
 }
 
 fn select<T: Copy + PartialEq>(key: Key, choices: &[T], current: T) -> T {
+    select_enabled(key, choices, current, |_| true)
+}
+
+fn select_enabled<T: Copy + PartialEq>(
+    key: Key,
+    choices: &[T],
+    current: T,
+    enabled: impl Fn(T) -> bool,
+) -> T {
     use Key::*;
-    let i = choices.iter().position(|v| *v == current).unwrap_or(0);
-    match key {
-        Char(n @ '1'..='3') => choices
-            .get(n as usize - '1' as usize)
-            .copied()
-            .unwrap_or(current),
-        Up | Left => choices[(i + choices.len() - 1) % choices.len()],
-        Down | Right | Tab | Char(' ') => choices[(i + 1) % choices.len()],
-        _ => current,
+    let Some(mut i) = choices.iter().position(|&choice| choice == current) else {
+        return current;
+    };
+    let step = match key {
+        Char(n @ '1'..='4') => {
+            return choices
+                .get(n as usize - '1' as usize)
+                .copied()
+                .filter(|&choice| enabled(choice))
+                .unwrap_or(current);
+        }
+        Up | Left => choices.len() - 1,
+        Down | Right | Tab | Char(' ') => 1,
+        _ => return current,
+    };
+    for _ in choices {
+        i = (i + step) % choices.len();
+        if enabled(choices[i]) {
+            return choices[i];
+        }
     }
+    current
 }
 
 impl App {
     pub fn new(profile: Profile) -> Self {
         Self {
             theme: Some(profile.theme),
-            music: !profile.music_off,
+            music: profile.music,
+            award: Award::default(),
+            lights: Lights::default(),
             muted: profile.muted,
             profile,
             warning: None,
-            menu: 0,
             shift: SHIFTS[0],
+            code: 0,
             turn: Turn::Solo,
             page: Page::Home,
             overlay: None,
@@ -126,15 +182,40 @@ impl App {
         }
     }
 
-    pub fn menu_music(&self) -> bool {
-        self.music && self.page == Page::Home && !self.quitting()
+    pub fn track(&self) -> Option<Track> {
+        if self.muted || self.quitting() {
+            return None;
+        }
+        self.music.track(match self.page {
+            Page::Home => Track::Menu,
+            Page::Handoff => return None,
+            _ => Track::LastBid,
+        })
     }
+
+    pub fn scene(&self) -> Scene {
+        match self.page {
+            Page::Home if self.overlay.is_none() => Scene::Title,
+            Page::Result(_) if matches!(self.turn, Turn::Solo) => Scene::Result(self.award),
+            _ => Scene::Quiet,
+        }
+    }
+
+    pub fn displayed_role(&self) -> PlayerRole {
+        if self.overlay == Some(Overlay::Vault) {
+            PlayerRole::Lender
+        } else {
+            PlayerRole::Dealer
+        }
+    }
+
     pub fn quitting(&self) -> bool {
         self.overlay == Some(Overlay::Quit)
     }
 
     fn show(&mut self, page: Page) {
         self.page = page;
+        self.award = Award::default();
         self.overlay = None;
         self.hints = 0;
         self.scroll = 0;
@@ -142,14 +223,13 @@ impl App {
     }
 
     pub fn practice(&mut self) {
-        self.menu = 0;
         self.turn = Turn::Solo;
         self.show(Page::Route(Route::ViaHype));
     }
 
     pub fn start(&mut self, shift: Shift, duel: bool) {
         self.shift = shift;
-        self.menu = shift.number();
+
         self.turn = if duel { Turn::First } else { Turn::Solo };
         self.show(Page::bids());
     }
@@ -185,7 +265,7 @@ impl App {
             let fills = r.position.fills();
             let [a, b] = fills.lots().map(|l| l.bid);
             lines.push(format!(
-                "P{}  A {}  B {}  {}  C {}",
+                "P{} A {} B {} of reference\n{} / C {}",
                 i + 1,
                 bid_name(a),
                 bid_name(b),
@@ -201,20 +281,21 @@ impl App {
                 }
             ));
             lines.push(format!(
-                "Selloff {}  Rally {}  Score {}",
-                r.profit[0],
-                r.profit[1],
-                r.score()
+                "Fall {}  Rise {}  Score {}",
+                usd(r.profit[0]),
+                usd(r.profit[1]),
+                usd(r.score())
             ));
         }
         lines.push(format!(
-            "last-bid --shift {}{}",
+            "floor-arcade last-bid-{}{} --code {}",
             self.shift.number(),
             if self.first().is_some() {
                 " --duel"
             } else {
                 ""
-            }
+            },
+            self.code
         ));
         lines.join("\n")
     }
@@ -245,19 +326,33 @@ impl App {
                 self.profile.muted = self.muted;
                 return Effect::Mute;
             }
-            Char('j') if self.page == Page::Home => {
-                self.music = !self.music;
-                self.profile.music_off = !self.music;
+            Char('j') => {
+                self.music = self.music.next();
+                self.profile.music = self.music;
                 return Effect::None;
             }
             _ => {}
         }
         if let Some(dialog) = self.overlay {
             match (dialog, key) {
-                (Overlay::Hint, Char('h')) => self.hints = (self.hints + 1).min(3),
-                (Overlay::Vault, Tab) if self.first().is_some() => {
+                (Overlay::Abandon, Char('y')) => {
+                    self.turn = Turn::Solo;
+                    self.show(Page::Home);
+                }
+                (Overlay::PassBoth, Char('y')) => return self.confirm(),
+
+                (Overlay::Bill, Char('l')) => {
+                    self.overlay = Some(Overlay::Vault);
+                    self.scroll = 0;
+                }
+                (Overlay::Vault, Enter | Escape | Char('v')) => {
+                    self.overlay = Some(Overlay::Bill);
+                    self.scroll = 0;
+                }
+                (Overlay::Bill | Overlay::Vault, Tab) if self.first().is_some() => {
                     self.inspect_first = !self.inspect_first
                 }
+
                 (_, Down) => self.scroll += 1,
                 (_, Up) => self.scroll = self.scroll.saturating_sub(1),
                 _ => {
@@ -271,20 +366,24 @@ impl App {
             Char('?') => self.overlay = Some(Overlay::Help),
             Char('h') if self.page.hintable() => {
                 self.hints = (self.hints + 1).min(3);
-                self.overlay = Some(Overlay::Hint);
             }
-            Char('v') if self.inspected().is_some() => self.overlay = Some(Overlay::Vault),
+            Char('v') if self.inspected().is_some() => self.overlay = Some(Overlay::Bill),
             Char('c') if self.inspected().is_some() => {
                 self.overlay = Some(Overlay::Card);
                 return Effect::Print;
+            }
+            Escape | Char('m')
+                if !matches!(self.turn, Turn::Solo) && !matches!(self.page, Page::Result(_)) =>
+            {
+                self.overlay = Some(Overlay::Abandon);
             }
             Escape | Char('m') => {
                 self.turn = Turn::Solo;
                 self.show(Page::Home);
             }
-            Char('p') if self.page == Page::Home => self.practice(),
-            Char('d') if self.page == Page::Home => {
-                self.start(SHIFTS[self.menu.saturating_sub(1)], true)
+            Char('n') if matches!(self.page, Page::Result(_)) => {
+                self.code = self.code % 9999 + 1;
+                self.start(self.shift, !matches!(self.turn, Turn::Solo));
             }
             Char('d') if matches!(self.page, Page::Result(_)) => self.start(self.shift, true),
             Char('r') if self.page.practice() => self.practice(),
@@ -295,6 +394,18 @@ impl App {
                 self.start(self.shift, false)
             }
             Tab if self.first().is_some() => self.inspect_first = !self.inspect_first,
+            Enter
+                if !matches!(self.turn, Turn::Solo)
+                    && matches!(
+                        self.page,
+                        Page::Bids {
+                            bids: [Bid::Pass, Bid::Pass],
+                            ..
+                        }
+                    ) =>
+            {
+                self.overlay = Some(Overlay::PassBoth);
+            }
             Enter => return self.confirm(),
             _ => {
                 let before = self.page;
@@ -310,23 +421,29 @@ impl App {
     fn change(&mut self, key: Key) {
         use Key::*;
         match &mut self.page {
-            Page::Home => match key {
-                Up | Left => self.menu = (self.menu + SHIFTS.len()) % (SHIFTS.len() + 1),
-                Down | Right | Tab => self.menu = (self.menu + 1) % (SHIFTS.len() + 1),
-                Char(n @ '1'..='3') => self.start(SHIFTS[n as usize - '1' as usize], false),
-                _ => {}
-            },
             Page::Route(route) => *route = select(key, &[Route::ViaHype, Route::Split], *route),
-            Page::Extra(_, buy) | Page::Late(_, buy) => *buy = select(key, &[false, true], *buy),
+            Page::Extra(_, buy) => *buy = select(key, &[false, true], *buy),
+            Page::Late(position, buy) if position.late().shortfall(position.free()).is_none() => {
+                *buy = select(key, &[false, true], *buy)
+            }
             Page::Bids { active, bids } => {
                 if matches!(key, Up | Down | Tab) {
                     *active = 1 - *active;
                 } else {
-                    bids[*active] = select(key, &Bid::ALL, bids[*active]);
+                    let other = bids[1 - *active];
+                    bids[*active] = select_enabled(key, &Bid::ALL, bids[*active], |bid| {
+                        bid.shortfall_with(other).is_none()
+                    });
                 }
             }
             Page::Inventory(fills, exit) if fills.tokens() > 0 => {
-                *exit = select(key, &Exit::ALL, *exit)
+                *exit = select_enabled(
+                    key,
+                    self.shift
+                        .routes(self.code, !matches!(self.turn, Turn::Solo)),
+                    *exit,
+                    |e| fills.route(e).is_some(),
+                )
             }
             _ => {}
         }
@@ -334,13 +451,20 @@ impl App {
 
     fn confirm(&mut self) -> Effect {
         match self.page {
-            Page::Home if self.menu == 0 => self.practice(),
-            Page::Home => self.start(SHIFTS[self.menu - 1], false),
+            Page::Home => return Effect::None,
             Page::Route(route) => self.show(Page::Extra(route, false)),
-            Page::Extra(route, buy) => self.show(Page::Ticket(route, buy)),
+            Page::Extra(route, buy) => {
+                self.profile.warmed_up = true;
+                self.show(Page::Ticket(route, buy))
+            }
             Page::Ticket(..) => self.start(SHIFTS[0], false),
-            Page::Bids { bids, .. } => match self.shift.lock(bids) {
-                Ok(fills) => self.show(Page::Inventory(fills, Exit::Local)),
+            Page::Bids { bids, .. } => match self.shift.lock_market(self.code, bids) {
+                Ok(fills) => {
+                    self.show(Page::Inventory(fills, Exit::Local));
+                    if bids != [Bid::Pass; 2] {
+                        return Effect::Play(Cue::Commit);
+                    }
+                }
                 Err(_) => return Effect::Play(Cue::Miss),
             },
             Page::Inventory(fills, exit) => match fills.route(exit) {
@@ -351,6 +475,7 @@ impl App {
                 let Ok(receipt) = position.finish(buy) else {
                     return Effect::Play(Cue::Miss);
                 };
+                let mut award = Award::default();
                 let cue = match &self.turn {
                     Turn::First => {
                         self.turn = Turn::Second(Box::new(receipt));
@@ -360,18 +485,37 @@ impl App {
                     Turn::Second(first) if first.score() == receipt.score() => Cue::Lock,
                     Turn::Second(_) => Cue::Win,
                     Turn::Solo => {
-                        let best = &mut self.profile.best_micros[self.shift.number() - 1];
+                        let cleared = self.profile.cleared(self.code);
+                        let records = if self.code == 0 {
+                            &mut self.profile.best_micros
+                        } else {
+                            self.profile.markets.entry(self.code).or_default()
+                        };
+                        let best = &mut records[self.shift.number() - 1];
                         let score = receipt.score().micros();
+                        let record = best.map_or(receipt.cleared(), |prior| score > prior);
                         *best = Some(best.map_or(score, |prior| prior.max(score)));
+                        award = Award {
+                            record,
+                            stars: u8::from(receipt.cleared()),
+                            complete: cleared < SHIFTS.len()
+                                && self.profile.cleared(self.code) == SHIFTS.len(),
+                            delivery: position.delivery().is_some(),
+                        };
                         if receipt.cleared() {
-                            Cue::Win
+                            award.cue()
                         } else {
                             Cue::Miss
                         }
                     }
                 };
                 self.show(Page::Result(receipt));
-                return Effect::Play(cue);
+                self.award = award;
+                return if position.delivery().is_some() {
+                    Effect::Delivery(cue)
+                } else {
+                    Effect::Play(cue)
+                };
             }
             Page::Handoff => self.show(Page::bids()),
             Page::Result(receipt) => {
@@ -402,10 +546,15 @@ pub fn exit_name(exit: Exit) -> &'static str {
     match exit {
         Exit::Local => "Sell locally",
         Exit::Bridge => "Bridge",
-        Exit::Hedged => "Bridge + short",
+        Exit::Hedged => "Bridge and lock today's price",
     }
 }
 
-pub fn best(profile: &Profile, shift: Shift) -> Option<Money> {
-    profile.best_micros[shift.number() - 1].map(Money::from_micros)
+pub fn best(profile: &Profile, code: u16, shift: Shift) -> Option<Money> {
+    let records = if code == 0 {
+        &profile.best_micros
+    } else {
+        profile.markets.get(&code)?
+    };
+    records[shift.number() - 1].map(Money::from_micros)
 }
