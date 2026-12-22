@@ -1,5 +1,5 @@
 use super::*;
-use floor_engine::last_bid::{BRIDGE_MINUTES, C_BID_MINUTE};
+use floor_engine::last_bid::{BRIDGE_MINUTES, C_BID_MINUTE, hypercore::TARGET};
 
 const DISABLED_CHOICES: &str =
     "Arrows skip choices marked ×. If only Pass is available, press Enter.";
@@ -12,6 +12,8 @@ pub(super) fn hint(app: &App) -> String {
     let duel = !matches!(app.turn, Turn::Solo);
     let n = app.hints;
     match app.page {
+        Page::Setup(terms) => hypercore::setup_hint(terms, n),
+        Page::Dealer(desk, ..) => hypercore::auction_hint(desk, n),
         Page::Route(_) => {
             let q = Route::ViaHype.quote(false);
             match n {
@@ -168,6 +170,21 @@ impl Panel {
                 self.blank();
                 self.para(Net, &format!("{PRACTICE_SOURCE} Pool fees are included. Network fees and execution risk are excluded."));
             }
+            Overlay::Help if matches!(app.page, Page::Setup(_) | Page::Dealer(..)) => {
+                self.rule("HYPERCORE   /   DEALER PRACTICE");
+                self.para(Heading, &format!("Earn {} over four lots. Buy all five tokens after a default. Pay before resale, even with the fast bridge. {DISABLED_CHOICES} Passing or losing a bid costs nothing.", usd(TARGET)));
+                self.para(Body, "Choose cash or leased stock. F changes the bridge fee. H gives three hints here and at each auction.");
+                self.blank();
+                self.para(Body,"The rival accepts at the highest whole percent that leaves its minimum profit at the current HyperCore quote. It wins ties. A cheap win can mean everyone else saw a loss.");
+                self.blank();
+                self.para(Body,"Sell on Elysium now, or move to HyperCore to sell in 60 game minutes. A fast bridge sells now for a fee. You can sell five tokens you hold on HyperCore now and refill in 60 game minutes.");
+                self.blank();
+                self.para(Net,"Payments due at an auction arrive first. The game makes sale proceeds spendable immediately. A real HyperCore sale and the return of USDC to Elysium are separate steps. No live bridge or precompile.");
+                self.para(
+                    Net,
+                    "This rush remixes four cases. Rivals and timing are fictional.",
+                );
+            }
             Overlay::Help => {
                 self.rule("LAST BID   /   FIELD GUIDE");
                 self.round_steps();
@@ -231,6 +248,7 @@ impl Panel {
                 self.rule("SOURCES");
                 self.para(Body, "The three rounds use fictional prices and fills.");
                 self.para(Net, &format!("Warm-up uses wNVDAx. {PRACTICE_SOURCE}"));
+                self.para(Net, "Four auctions on HyperCore uses modeled historical sales and simulated transfers.");
             }
         }
         "Enter or Esc return".into()

@@ -7,6 +7,7 @@ use floor_arcade::{
     terminal::Key,
     theme::Theme,
 };
+use floor_engine::last_bid::hypercore::{Desk, PREMIUM, Route as ExitRoute, Terms};
 use floor_engine::{
     Money,
     last_bid::{Bid, Exit, Fills, LateRecovery, Position, Receipt, SHIFTS, Shift, practice::Route},
@@ -17,6 +18,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Profile {
+    #[serde(default)]
+    pub finished_hyper: bool,
     #[serde(default)]
     pub warmed_up: bool,
     pub best_micros: [Option<i64>; SHIFTS.len()],
@@ -48,6 +51,8 @@ impl Profile {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     Home,
+    Setup(Terms),
+    Dealer(Desk, Bid, ExitRoute),
     Route(Route),
     Extra(Route, bool),
     Ticket(Route, bool),
@@ -71,9 +76,13 @@ impl Page {
     }
 
     pub fn hintable(self) -> bool {
+        if let Self::Dealer(desk, ..) = self {
+            return desk.lot().is_some();
+        }
         matches!(
             self,
-            Self::Route(..)
+            Self::Setup(_)
+                | Self::Route(..)
                 | Self::Extra(..)
                 | Self::Bids { .. }
                 | Self::Inventory(..)
@@ -161,6 +170,18 @@ fn select_enabled<T: Copy + PartialEq>(
     current
 }
 
+/// Let the player plan an exit before choosing a bid. Passing itself
+/// ignores the exit, so check it against a purchase they could fund.
+pub fn exit_basis(desk: &Desk, bid: Bid) -> Option<Bid> {
+    if bid != Bid::Pass {
+        return Some(bid);
+    }
+    Bid::ALL
+        .into_iter()
+        .rev()
+        .find(|&b| b != Bid::Pass && desk.shortfall(b).is_none())
+}
+
 impl App {
     pub fn new(profile: Profile) -> Self {
         Self {
@@ -220,6 +241,14 @@ impl App {
         self.hints = 0;
         self.scroll = 0;
         self.inspect_first = false;
+    }
+
+    pub fn hypercore(&mut self) {
+        self.turn = Turn::Solo;
+        self.show(Page::Setup(Terms {
+            stocked: false,
+            premium: Some(PREMIUM),
+        }));
     }
 
     pub fn practice(&mut self) {
@@ -385,6 +414,7 @@ impl App {
                 self.code = self.code % 9999 + 1;
                 self.start(self.shift, !matches!(self.turn, Turn::Solo));
             }
+            Char('r') if matches!(self.page, Page::Setup(_) | Page::Dealer(..)) => self.hypercore(),
             Char('d') if matches!(self.page, Page::Result(_)) => self.start(self.shift, true),
             Char('r') if self.page.practice() => self.practice(),
             Char('r') if matches!(self.page, Page::Result(_)) => {
@@ -421,6 +451,26 @@ impl App {
     fn change(&mut self, key: Key) {
         use Key::*;
         match &mut self.page {
+            Page::Setup(terms) => match key {
+                Char('f') => {
+                    terms.premium = match terms.premium {
+                        None => Some(PREMIUM),
+                        Some(Money::ZERO) => None,
+                        _ => Some(Money::ZERO),
+                    }
+                }
+                _ => terms.stocked = select(key, &[false, true], terms.stocked),
+            },
+            Page::Dealer(desk, bid, route) if desk.lot().is_some() => match key {
+                Up | Down | Tab | Char(' ') => {
+                    if let Some(basis) = exit_basis(desk, *bid) {
+                        *route = select_enabled(key, &ExitRoute::ALL, *route, |r| {
+                            desk.check(basis, r).is_ok()
+                        });
+                    }
+                }
+                _ => *bid = select_enabled(key, &Bid::ALL, *bid, |b| desk.shortfall(b).is_none()),
+            },
             Page::Route(route) => *route = select(key, &[Route::ViaHype, Route::Split], *route),
             Page::Extra(_, buy) => *buy = select(key, &[false, true], *buy),
             Page::Late(position, buy) if position.late().shortfall(position.free()).is_none() => {
@@ -451,6 +501,18 @@ impl App {
 
     fn confirm(&mut self) -> Effect {
         match self.page {
+            Page::Setup(terms) => {
+                self.show(Page::Dealer(Desk::new(terms), Bid::Pass, ExitRoute::Local))
+            }
+            Page::Dealer(desk, ..) if desk.lot().is_none() => self.show(Page::Home),
+            Page::Dealer(mut desk, bid, route) => {
+                if desk.submit(bid, route).is_err() {
+                    return Effect::Play(Cue::Miss);
+                }
+                self.profile.finished_hyper |= desk.lot().is_none();
+                self.show(Page::Dealer(desk, Bid::Pass, ExitRoute::Local));
+                return Effect::Play(Cue::Commit);
+            }
             Page::Home => return Effect::None,
             Page::Route(route) => self.show(Page::Extra(route, false)),
             Page::Extra(route, buy) => {

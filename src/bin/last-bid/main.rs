@@ -31,6 +31,8 @@ use std::{
     about = "Run an auction buyer's desk in Floor Arcade. Offline simulation."
 )]
 struct Args {
+    #[arg(long)]
+    hypercore: bool,
     #[arg(long, default_value_t = 0)]
     code: u16,
     /// Start the recorded routing puzzle
@@ -80,7 +82,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     app.code = args.code;
     app.muted |= args.mute;
-    if args.practice {
+    if args.hypercore {
+        app.hypercore();
+    } else if args.practice {
         app.practice();
     } else {
         app.start(SHIFTS[usize::from(args.shift.unwrap_or(1) - 1)], args.duel);

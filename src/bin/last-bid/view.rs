@@ -2,6 +2,7 @@
 //! from 120 columns. A resize only moves rows, never the active choice.
 mod desk;
 mod guide;
+mod hypercore;
 mod practice;
 
 use super::app::{App, Overlay, Page, Turn, bid_name, exit_name};
@@ -150,6 +151,8 @@ impl Panel {
                 );
                 "Enter warm-up   1-3 shift   Q quit".into()
             }
+            Page::Setup(terms) => self.setup(terms),
+            Page::Dealer(desk, bid, route) => self.dealer(desk, bid, route),
             Page::Route(route) => self.route(route),
             Page::Extra(route, buy) => self.extra(route, buy),
             Page::Ticket(route, buy) => self.ticket(route, buy),
@@ -186,6 +189,7 @@ pub fn screen(app: &App, sound: &Sound, width: usize, height: usize) -> Frame {
             let cleared = app.profile.cleared(app.code);
             format!("{cleared}/{} *  ELYSIUM", SHIFTS.len())
         }
+        Page::Setup(_) | Page::Dealer(..) => "HYPERCORE".into(),
         p if p.practice() => "WARM-UP".into(),
         _ => format!(
             "R{} {} ELYSIUM",
