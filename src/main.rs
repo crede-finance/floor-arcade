@@ -1,6 +1,9 @@
-//! Wick Shift terminal adapter. The game progresses through discrete inputs.
-//! The menu example and result replays are presentation only. Neither clock
-//! should delay input or change the player's score.
+//! One terminal, sound stream and menu for two independent game clients.
+mod dealer;
+mod menu;
+use dealer::app as bid;
+use floor_arcade::{display::Display, storage, terminal::Key};
+use menu::{GROUPS, Game, Menu, catalog, games};
 mod app;
 mod progress;
 mod view;
@@ -12,11 +15,14 @@ use crossterm::{
     terminal,
 };
 use floor_arcade::{
-    display, sound,
+    display,
+    feedback::Animation,
+    sound,
+    sound::Music,
     terminal::{Terminal, key},
     theme,
 };
-use floor_engine::{Finish, LEVELS, Level, Phase, Puzzle, Receipt};
+use floor_engine::{Finish, Level, Phase, Puzzle, Receipt};
 use progress::Progress;
 use sound::{Cue, Sound};
 use std::{
@@ -34,25 +40,27 @@ fn parse_date(value: &str) -> Result<Date, time::error::Parse> {
 #[derive(Parser)]
 #[command(version, about)]
 struct Args {
-    /// Start a numbered campaign board
-    #[arg(long,value_parser=clap::value_parser!(u8).range(1..=12),conflicts_with_all=["daily","practice"])]
-    board: Option<u8>,
-    /// Play the three-day tutorial
-    #[arg(long, conflicts_with = "daily")]
-    practice: bool,
-    /// Play the UTC daily
+    /// Game name (omit for the role menu)
+    game: Option<String>,
+    /// List every game by role
     #[arg(long)]
-    daily: bool,
-    /// Set the challenge date (YYYY-MM-DD)
+    list: bool,
+    /// Two players, only with last-bid-1 through last-bid-3
+    #[arg(long)]
+    duel: bool,
+    /// Numbered market, only with last-bid-1 through last-bid-3
+    #[arg(long,value_parser=clap::value_parser!(u16).range(0..=9999))]
+    code: Option<u16>,
+    /// Set the daily date, only with daily (YYYY-MM-DD)
     #[arg(long,value_parser=parse_date)]
     date: Option<Date>,
     /// Start silently without opening an audio device
     #[arg(long)]
     mute: bool,
-    /// Show the finished menu example and replays immediately
+    /// Show static menus, replays and results
     #[arg(long)]
     still: bool,
-    /// Start without the title score, keeping the sound effects
+    /// Start without music, keeping sound effects
     #[arg(long)]
     no_music: bool,
     /// Choose a palette for this session (T cycles and saves themes)
@@ -64,9 +72,9 @@ struct Args {
     /// Start without colors (T enables them)
     #[arg(long)]
     mono: bool,
-    /// Override the local progress file
+    /// Keep both progress files in this directory
     #[arg(long)]
-    save: Option<PathBuf>,
+    save_dir: Option<PathBuf>,
 }
 
 fn tick(app: &mut App, sound: &Sound) -> Duration {
@@ -94,136 +102,407 @@ fn tick(app: &mut App, sound: &Sound) -> Duration {
     Duration::from_millis(155)
 }
 
-fn run(args: Args, session: Terminal) -> io::Result<()> {
-    let path = args.save.map_or_else(Progress::path, Ok);
-    let loaded = path
-        .as_deref()
-        .map_err(|e| e.to_string())
-        .and_then(|p| Progress::load(p).map_err(|e| e.to_string()));
-    let mut saved = loaded.as_ref().ok().cloned();
-    let day = args
-        .date
-        .unwrap_or_else(|| OffsetDateTime::now_utc().date());
-    let mut app = App::new(day, loaded.unwrap_or_default(), args.mute);
-    if saved.is_none() {
-        app.warning = Some("Save unreadable. Session only. Try --save FILE.".into());
-    }
-    if let Some(n) = args.board {
-        app.start(LEVELS[usize::from(n) - 1], false);
-    } else if args.practice || args.daily {
-        app.start(Level::Practice, args.daily);
-    }
-    app.theme = display::initial_theme(args.mono, args.theme, app.progress.theme);
-    if args.no_music {
-        app.music = floor_arcade::sound::Music::Off;
-    }
-    let output = view::Output {
-        ascii: args.ascii,
-        indexed: display::indexed(),
-    };
-    let mut sound = Sound::default();
-    sound.set(app.muted);
-    let mut redraw = true;
-    let mut next = Instant::now();
-    while !session.stopped() {
-        if app.reveal.is_some() && Instant::now() >= next {
-            next = Instant::now() + tick(&mut app, &sound);
-            redraw = true;
+impl Args {
+    fn selection(&self) -> Result<Option<Game>, String> {
+        let game = self
+            .game
+            .as_ref()
+            .map(|name| {
+                catalog()
+                    .find(|g| g.slug() == *name)
+                    .ok_or_else(|| format!("Unknown game {name}. Try --list."))
+            })
+            .transpose()?;
+        if self.date.is_some() && game != Some(Game::Daily) {
+            return Err("--date works only with daily".into());
         }
-        if redraw {
-            let (w, h) = terminal::size()?;
-            app.wide_terminal = w >= 120;
-            let mut frame = Vec::new();
-            app.lights = floor_arcade::feedback::Animation::default().frame(
-                app.scene(),
-                Instant::now(),
-                true,
+        if (self.code.is_some() || self.duel) && !matches!(game, Some(Game::Round(_))) {
+            return Err(
+                "--duel and --code work only with last-bid-1, last-bid-2 or last-bid-3".into(),
             );
-            sound.track(app.track());
-            app.scroll = view::draw(&mut frame, &app, &sound, output, w, h)?;
+        }
+        Ok(game)
+    }
+}
+
+struct Arcade {
+    menu: Menu,
+    wick: App,
+    dealer: bid::App,
+    active: Option<Game>,
+}
+impl Arcade {
+    fn open(&mut self, game: Game, duel: bool) {
+        self.menu.focus(game);
+        if self.menu.previous.is_some_and(|r| r != game.role()) {
+            self.menu.switch = Some((game, duel));
+            return;
+        }
+        self.launch(game, duel)
+    }
+    fn launch(&mut self, game: Game, duel: bool) {
+        self.menu.switch = None;
+        self.menu.previous = Some(game.role());
+        self.active = Some(game);
+        match game {
+            Game::Wick(l) => self.wick.start(l, false),
+            Game::Daily => self.wick.start(Level::Practice, true),
+            Game::Warm => self.dealer.practice(),
+            Game::Hyper => self.dealer.hypercore(),
+            Game::Round(s) => self.dealer.start(s, duel),
+            Game::Duel => self.dealer.start(floor_engine::last_bid::SHIFTS[0], true),
+        }
+    }
+    fn home(&mut self, root: bool) {
+        self.active = None;
+        self.menu.switch = None;
+        self.menu.abandon_to_menu = false;
+        self.wick.page = app::Page::Home;
+        self.wick.reveal = None;
+        self.wick.overlay = None;
+        if root {
+            self.menu.group = None;
+            self.menu.row = 0
+        }
+    }
+    fn navigate(&mut self, k: Key) -> Effect {
+        use Key::*;
+        if self.menu.quit {
+            match k {
+                Enter | Char('q' | 'y') => return Effect::Exit,
+                Escape | Char('n') => self.menu.quit = false,
+                _ => {}
+            }
+            return Effect::None;
+        }
+        match k {
+            Char('q') => self.menu.quit = true,
+            Char('m') => self.home(true),
+            Escape => {
+                if self.menu.switch.take().is_none() {
+                    self.menu.group = None
+                }
+            }
+            Enter if self.menu.switch.is_some() => {
+                let (game, duel) = self.menu.switch.unwrap();
+                self.launch(game, duel)
+            }
+            _ if self.menu.switch.is_some() => {}
+            Up | Down => {
+                let (i, len) = if let Some(role) = self.menu.group {
+                    (&mut self.menu.choice, games(role).len())
+                } else {
+                    (&mut self.menu.row, 6)
+                };
+                *i = (*i + if k == Up { len - 1 } else { 1 }) % len;
+                return Effect::Play(Cue::Tap);
+            }
+            Char('n' | '0') if self.menu.group == Some(floor_engine::Role::Dealer) => {
+                self.dealer.code = if k == Char('0') {
+                    0
+                } else {
+                    self.dealer.code % 9999 + 1
+                }
+            }
+            Enter | Char('1'..='9' | 'd') => {
+                let digit = if let Char(c) = k {
+                    c.to_digit(10).map(|d| d as usize)
+                } else {
+                    None
+                };
+                if let Some(role) = self.menu.group {
+                    if let Some(&game) = games(role).get(digit.map_or(self.menu.choice, |d| d - 1))
+                        && (k != Char('d') || matches!(game, Game::Round(_)))
+                    {
+                        self.open(game, k == Char('d'))
+                    }
+                } else if k != Char('d') {
+                    self.menu.row = digit.unwrap_or(self.menu.row).min(5);
+                    match self.menu.row {
+                        0 => self.open(self.menu.resume(&self.wick, &self.dealer), false),
+                        5 => self.open(Game::Daily, false),
+                        n => {
+                            self.menu.group = Some(GROUPS[n - 1]);
+                            self.menu.choice = 0
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        Effect::None
+    }
+    fn input(&mut self, k: Key) -> Effect {
+        use Key::*;
+        if matches!(k, Char('j' | 's' | 't'))
+            && !self.menu.quit
+            && !self.dealer.quitting()
+            && self.wick.overlay != Some(app::Overlay::Quit)
+        {
+            let e = self.wick.input(k);
+            self.dealer.theme = self.wick.theme;
+            self.dealer.music = self.wick.music;
+            self.dealer.muted = self.wick.muted;
+            self.dealer.profile.theme = self.wick.progress.theme;
+            self.dealer.profile.music = self.wick.progress.music;
+            self.dealer.profile.muted = self.wick.progress.muted;
+            return e;
+        }
+        let Some(g) = self.active else {
+            return self.navigate(k);
+        };
+        if matches!(g, Game::Wick(_) | Game::Daily) {
+            if k == Char('m') && self.wick.overlay != Some(app::Overlay::Quit) {
+                self.home(true);
+                return Effect::None;
+            }
+            let e = self.wick.input(k);
+            if self.wick.page == app::Page::Home {
+                self.home(false);
+                if k == Enter
+                    && let Some(next) = g.next()
+                {
+                    self.open(next, false)
+                }
+            }
+            return e;
+        }
+        let ended = matches!(self.dealer.page,bid::Page::Dealer(d,..) if d.lot().is_none())
+            || matches!(self.dealer.page,bid::Page::Result(r) if r.cleared() && matches!(self.dealer.turn,bid::Turn::Solo));
+        if k == Char('m') && !self.dealer.quitting() {
+            self.dealer.overlay = None
+        }
+        if matches!(k, Escape | Char('m')) && self.dealer.overlay.is_none() {
+            self.menu.abandon_to_menu = k == Char('m');
+        }
+        let e = self.dealer.input(k);
+        if self.dealer.page == bid::Page::Home {
+            self.home(self.menu.abandon_to_menu && matches!(k, Char('m' | 'y')));
+            if ended
+                && k == Enter
+                && let Some(next) = g.next()
+            {
+                self.open(next, false)
+            }
+        } else if matches!(self.dealer.page, bid::Page::Bids { .. }) && g != Game::Duel {
+            let game = Game::Round(self.dealer.shift);
+            self.active = Some(game);
+            self.menu.focus(game)
+        }
+        match e {
+            bid::Effect::Exit => Effect::Exit,
+            bid::Effect::Play(c) => Effect::Play(c),
+            bid::Effect::Print => Effect::Print,
+            bid::Effect::Delivery(c) => Effect::Delivery(c),
+            _ => Effect::None,
+        }
+    }
+}
+
+fn run(args: Args, session: &Terminal, game: Option<Game>) -> io::Result<()> {
+    let lock = storage::acquire(
+        args.save_dir
+            .as_ref()
+            .map_or_else(Progress::path, |d| Ok(d.join("wick-shift.json"))),
+    )?;
+    let second = storage::acquire(args.save_dir.as_ref().map_or_else(
+        || storage::path("Last Bid"),
+        |d| Ok(d.join("last-bid.json")),
+    ))?;
+    let path = lock.as_ref().map(|l| &l.path);
+    let profile = second.as_ref().map(|l| &l.path);
+    let mut saved = path.and_then(|p| Progress::load(p).ok());
+    let mut records = profile.and_then(|p| storage::load(p).ok());
+    let mut wick = App::new(
+        args.date
+            .unwrap_or_else(|| OffsetDateTime::now_utc().date()),
+        saved.clone().unwrap_or_default(),
+        args.mute,
+    );
+    let mut dealer = bid::App::new(records.clone().unwrap_or_default());
+    if saved.is_none() {
+        wick.warning = Some("Wick Shift save unavailable. Session only.".into())
+    }
+    if records.is_none() {
+        dealer.warning = Some("Last Bid save unavailable. Session only.")
+    }
+    dealer.code = args.code.unwrap_or_default();
+    wick.theme = display::initial_theme(args.mono, args.theme, wick.progress.theme);
+    if args.no_music {
+        wick.music = Music::Off
+    }
+    dealer.theme = wick.theme;
+    dealer.muted = wick.muted;
+    dealer.music = wick.music;
+    let mut arcade = Arcade {
+        menu: Menu::default(),
+        wick,
+        dealer,
+        active: None,
+    };
+    if let Some(g) = game {
+        arcade.launch(g, args.duel);
+        arcade.menu.focus(g)
+    }
+    let mut sound = Sound::default();
+    sound.set(arcade.wick.muted);
+    let indexed = display::indexed();
+    let mut animation = Animation::default();
+    let mut next = Instant::now();
+    let mut frame = Vec::new();
+    let mut redraw = true;
+    let mut visible = false;
+    while !session.stopped() {
+        let now = Instant::now();
+        let a = &mut arcade.wick;
+        let b = &mut arcade.dealer;
+        let is_dealer = arcade
+            .active
+            .is_some_and(|g| g.role() == floor_engine::Role::Dealer);
+        if a.reveal.is_some() && now >= next {
+            next = now + tick(a, &sound);
+            redraw = true
+        }
+        let quitting = arcade.menu.quit || b.quitting() || a.overlay == Some(app::Overlay::Quit);
+        if redraw || animation.next.is_some_and(|t| t <= now) {
+            let (w, h) = terminal::size()?;
+            visible = display::fits(w, h);
+            a.wide_terminal = w >= display::WIDE_COLS;
+            frame.clear();
+            sound.track(if is_dealer { b.track() } else { a.track() });
+            let lights = animation.frame(
+                if is_dealer { b.scene() } else { a.scene() },
+                now,
+                args.still,
+            );
+            a.lights = lights;
+            b.lights = lights;
+            let settings = Display {
+                theme: a.theme,
+                ascii: args.ascii,
+                indexed,
+                quitting,
+                scroll: if is_dealer { b.scroll } else { 0 },
+            };
+            if arcade.active.is_none() {
+                display::draw(&mut frame, settings, w, h, |w, h| {
+                    arcade.menu.frame(a, b, w, h)
+                })?;
+            } else if is_dealer {
+                b.scroll = display::draw(&mut frame, settings, w, h, |w, h| {
+                    dealer::view::screen(b, &sound, w, h)
+                })?;
+            } else {
+                a.scroll = view::draw(
+                    &mut frame,
+                    a,
+                    &sound,
+                    view::Output {
+                        ascii: args.ascii,
+                        indexed,
+                    },
+                    w,
+                    h,
+                )?;
+            }
             let mut out = io::stdout().lock();
             out.write_all(&frame)?;
             out.flush()?;
             redraw = false;
         }
-        let wait = if app.reveal.is_some() {
-            next.saturating_duration_since(Instant::now())
-        } else {
-            Duration::from_millis(250)
-        };
+        let wait = [a.reveal.map(|_| next), animation.next]
+            .into_iter()
+            .flatten()
+            .min()
+            .map(|t| t.saturating_duration_since(Instant::now()))
+            .unwrap_or(Duration::MAX)
+            .min(Duration::from_millis(250));
         if !event::poll(wait)? {
             continue;
         }
         let input = match event::read()? {
-            Event::Resize(_, _) => {
+            Event::Resize(..) => {
                 redraw = true;
                 continue;
             }
-            Event::Key(event) => key(event),
+            Event::Key(e) => key(e),
             _ => None,
         };
-        let Some(input) = input else {
+        let Some(k) = input else { continue };
+        if !visible && !quitting && k != Key::Char('q') {
             continue;
-        };
-        redraw = true;
-        if app.page == app::Page::Home && app.overlay.is_none() {
-            use floor_arcade::terminal::Key::*;
-            match input {
-                Enter => {
-                    app.start(Level::Practice, false);
-                    continue;
-                }
-                Char('z') => {
-                    app.start(Level::Practice, true);
-                    continue;
-                }
-                Char(ch @ 'a'..='l') => {
-                    app.start(LEVELS[ch as usize - 'a' as usize], false);
-                    continue;
-                }
-                _ => {}
-            }
         }
-        match app.input(input) {
+        redraw = true;
+        animation.input();
+        match arcade.input(k) {
             Effect::Exit => break,
-            Effect::Print => Terminal::print(&app.card())?,
-            Effect::Play(cue) => sound.play(cue),
+            Effect::Print => Terminal::print(&if is_dealer {
+                arcade.dealer.card()
+            } else {
+                arcade.wick.card()
+            })?,
+            Effect::Play(c) => sound.play(c),
+            Effect::Delivery(c) => sound.delivery(c),
             Effect::Mute => {
-                sound.set(app.muted);
-                sound.play(Cue::Tap);
+                sound.set(arcade.wick.muted);
+                sound.play(Cue::Tap)
             }
             Effect::Reveal if args.still => {
-                if let Effect::Play(cue) = app.result_cue() {
-                    sound.play(cue);
+                if let Effect::Play(c) = arcade.wick.result_cue() {
+                    sound.play(c)
                 }
             }
             Effect::Reveal => {
-                app.reveal = Some(0);
-                next = Instant::now();
+                arcade.wick.reveal = Some(0);
+                next = Instant::now()
             }
-            Effect::Delivery(cue) => sound.delivery(cue),
             Effect::None => {}
         }
-        if let (Ok(path), Some(previous)) = (&path, &mut saved)
-            && *previous != app.progress
+        let a = &mut arcade.wick;
+        let b = &mut arcade.dealer;
+        if let (Some(p), Some(prev)) = (path, &mut saved)
+            && *prev != a.progress
         {
-            match app.progress.save(path) {
-                Ok(()) => {
-                    previous.clone_from(&app.progress);
-                    app.warning = None;
-                }
-                Err(_) => app.warning = Some("Save failed. Progress is in memory only.".into()),
+            if a.progress.save(p).is_ok() {
+                prev.clone_from(&a.progress);
+                a.warning = None
+            } else {
+                a.warning = Some("Progress is in memory only.".into())
+            }
+        }
+        if let (Some(p), Some(prev)) = (profile, &mut records)
+            && *prev != b.profile
+        {
+            if storage::save(p, &b.profile).is_ok() {
+                prev.clone_from(&b.profile);
+                b.warning = None
+            } else {
+                b.warning = Some("Best scores are in memory only.")
             }
         }
     }
     Ok(())
 }
-
 fn main() -> Result<(), Box<dyn Error>> {
     let args = Args::parse();
-    run(args, Terminal::enter("Wick Shift")?)?;
+    let game = args.selection()?;
+    if args.list {
+        for role in GROUPS {
+            println!("{}", role.name());
+            for game in games(role)
+                .iter()
+                .copied()
+                .chain((role == floor_engine::Role::Borrower).then_some(Game::Daily))
+            {
+                println!("  {:20} {}", game.slug(), game.title())
+            }
+        }
+        return Ok(());
+    }
+    run(args, &Terminal::enter("Floor Arcade")?, game)?;
     Ok(())
 }
+
 #[cfg(test)]
 fn assert_price_count(rows: &[display::Row]) {
     // Count financial figures, including both ends of a range like 96-98%.

@@ -30,7 +30,9 @@ fn board_name(app: &App) -> String {
     if app.daily {
         return format!("Daily {}", app.day);
     }
-    l.title().to_string()
+    let group = crate::menu::games(l.role());
+    let n = crate::menu::Game::Wick(l).index() + 1;
+    format!("{n} of {}   {}", group.len(), l.title())
 }
 
 #[derive(Default)]
@@ -166,20 +168,6 @@ fn screen(app: &App, width: usize, height: usize) -> Sheet {
     };
     if let Some(overlay) = app.overlay {
         sheet.dialog(app, overlay);
-    } else if app.page == Page::Home {
-        sheet.rule("WICK SHIFT");
-        for (i, l) in floor_engine::LEVELS.iter().enumerate() {
-            sheet.line(
-                Body,
-                format!(
-                    "{}   {}    {}",
-                    char::from(b'A' + i as u8),
-                    l.role().name(),
-                    l.title()
-                ),
-            );
-        }
-        sheet.controls = "Enter practice    A-L board    Z daily    Q quit".into();
     } else {
         sheet.game(app);
     }

@@ -25,7 +25,7 @@ def check_exit(executable, save, action, game_name):
         # descriptors has to notice the closed terminal on its own.
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 32, 120, 0, 0))
         game = subprocess.Popen(
-            [executable, "--mute", "--save", str(Path(save) / "profile.json"), *game_name],
+            [executable, "--mute", "--still", "--save-dir", save, *game_name],
             stdin=slave,
             stdout=slave,
             stderr=slave,
@@ -106,7 +106,8 @@ class TerminalTest(unittest.TestCase):
             "Ctrl-C then hangup",
             "non-controlling PTY hangup",
         ]
-        for binary, game_name in zip(binaries, [["--still", "--practice"], ["--practice"]]):
+        for game_name in [[], ["first-steps"], ["warm-up"]]:
+            binary = binaries[0]
             for action in actions:
                 with self.subTest(game=Path(binary).name, action=action):
                     with tempfile.TemporaryDirectory() as tmp:
@@ -115,6 +116,6 @@ class TerminalTest(unittest.TestCase):
 
 if __name__ == "__main__":
     binaries = sys.argv[1:]
-    if len(binaries) != 2:
-        sys.exit("Pass paths to both games.")
+    if len(binaries) != 1:
+        sys.exit("Pass the path to floor-arcade.")
     unittest.main(argv=sys.argv[:1])
