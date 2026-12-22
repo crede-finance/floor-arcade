@@ -1,7 +1,8 @@
 //! Last Bid has its own entry point, controls and save. No player action
 //! reads a clock or asks for data outside the local simulation.
-mod app;
-mod view;
+#[path = "../../dealer/mod.rs"]
+mod dealer;
+use dealer::{app, view};
 
 use app::{App, Effect, Profile};
 use clap::Parser;
@@ -178,8 +179,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-#[cfg(test)]
-mod tests;
 #[cfg(test)]
 fn assert_price_count(rows: &[display::Row]) {
     // Count financial figures, including both ends of a range like 96-98%.

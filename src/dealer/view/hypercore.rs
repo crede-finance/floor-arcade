@@ -1,5 +1,5 @@
 use super::*;
-use crate::app::exit_basis;
+use crate::dealer::app::exit_basis;
 use floor_engine::last_bid::{
     Bid,
     hypercore::{BANK, Block, DEPOSIT, Desk, HOUR, LOTS, Miss, Route, TARGET, Terms},
