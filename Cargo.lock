@@ -370,6 +370,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "floor-arcade"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "crossterm",
+ "ctrlc",
+ "directories",
+ "floor-engine",
+ "rodio",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "time",
+]
+
+[[package]]
 name = "floor-engine"
 version = "0.1.0"
 
@@ -1266,23 +1283,6 @@ checksum = "d7d179596ff5ec0f6de4db64d54011bde6289cc49603d3a6e4ce3f329207ab88"
 dependencies = [
  "js-sys",
  "wasm-bindgen",
-]
-
-[[package]]
-name = "wick-shift"
-version = "0.1.0"
-dependencies = [
- "clap",
- "crossterm",
- "ctrlc",
- "directories",
- "floor-engine",
- "rodio",
- "rustix",
- "serde",
- "serde_json",
- "tempfile",
- "time",
 ]
 
 [[package]]

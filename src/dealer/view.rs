@@ -143,14 +143,7 @@ impl Panel {
 
     fn page(&mut self, app: &App) -> String {
         match app.page {
-            Page::Home => {
-                self.center(Heading, "LAST BID   /   DEALER");
-                self.para(
-                    Body,
-                    "Choose a shift and buy lots for resale. Enter starts the warm-up.",
-                );
-                "Enter warm-up   1-3 shift   Q quit".into()
-            }
+            Page::Home => unreachable!(),
             Page::Setup(terms) => self.setup(terms),
             Page::Dealer(desk, bid, route) => self.dealer(desk, bid, route),
             Page::Route(route) => self.route(route),

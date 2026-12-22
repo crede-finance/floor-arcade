@@ -1,15 +1,17 @@
-.PHONY: play last-bid build check audit
+.PHONY: play build check audit
+
+CARGO_RUN := cargo run --locked
+ifneq ($(DEBUG),1)
+CARGO_RUN += --release
+endif
 
 play:
-	cargo run --locked -- $(ARGS)
-
-last-bid:
-	cargo run --locked --bin last-bid -- $(ARGS)
+	$(CARGO_RUN) -- $(ARGS)
 
 build:
 	cargo build --release --locked --bins
 	mkdir -p bin
-	cp target/release/wick-shift target/release/last-bid bin/
+	cp target/release/floor-arcade bin/
 
 check:
 	cargo fmt --all -- --check

@@ -4,7 +4,7 @@
 #[test]
 fn terminal_shutdown() {
     let status = std::process::Command::new("python3")
-        .args(["tests/terminal.py", env!("CARGO_BIN_EXE_wick-shift")])
+        .args(["tests/terminal.py", env!("CARGO_BIN_EXE_floor-arcade")])
         .status()
         .expect("macOS terminal tests require Python 3");
     assert!(status.success(), "terminal shutdown tests failed");
