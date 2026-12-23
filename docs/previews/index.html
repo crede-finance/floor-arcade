@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Floor Arcade · Terminal screens</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0 auto;padding:clamp(1rem,3vw,3rem);max-width:1280px;color:#ffe9be;background:#100b05;font:16px/1.5 system-ui,sans-serif}
+header,footer,nav{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap}
+h1{font-size:clamp(1.3rem,4vw,2rem);margin:0 auto 0 0}
+p,small,footer{color:#d5b883}small{font:14px monospace}p{margin:.5rem 0 1.3rem}
+button{color:inherit;background:#211809;border:1px solid #6c5027;padding:.6rem .8rem;font:inherit;cursor:pointer;border-radius:.3rem}
+button:hover,button:focus-visible{border-color:#ffbb40;outline-offset:3px}
+button[aria-pressed=true]{color:#170d00;background:#ffb000}
+figure{margin:1rem 0;border:1px solid #6c5027;border-radius:.4rem;background:#140b00;overflow:auto}
+img{display:block;width:100%;margin:auto;min-width:660px}
+output{flex:1}
+a{color:#ffbf44}
+</style>
+<header><h1>Floor Arcade</h1><small>OFFLINE · SIMULATED</small></header>
+<p>Choose a screen or use the arrow keys to browse a recorded terminal session.</p>
+<nav aria-label="Screens"></nav>
+<figure><img alt="Floor Arcade role menu" src="arcade/menu.png"></figure>
+<footer><output aria-live="polite"></output><button id="back">← Previous</button><button id="next">Next →</button></footer>
+<p>Start with <code>make play</code>. The captures use disposable saves. Both result layouts show the same past daily puzzle.</p>
+<script>
+const pages = [
+  ["menu","Role menu"],["borrower","Borrower"],["pick","Pick a second day"],["help","Help"],["bill","Loan bill"],
+  ["squeeze","The Squeeze"],["two","Two Futures"],["bell","Closing Bell"],["dealer","Dealer"],
+  ["warm","Warm-up"],["round","Round one"],["hyper","Four auctions"],["lender","Lender"],
+  ["storm","Perfect Storm"],["compact","Daily · stacked"],["past-solved","Daily · side by side"]
+]
+const image=document.querySelector('img')
+let current=0
+const tabs=pages.map(([,label],i)=>{
+  const button=document.createElement('button')
+  button.textContent=label
+  button.onclick=()=>show(i)
+  document.querySelector('nav').append(button)
+  return button
+})
+function show(i){
+  current=(i+pages.length)%pages.length
+  const [name,label]=pages[current]
+  image.src='arcade/'+name+'.png'
+  image.alt=label+' in Floor Arcade'
+  image.style.maxWidth=name==='compact'?'756px':'1116px'
+  tabs.forEach((tab,j)=>tab.setAttribute('aria-pressed',j===current))
+  document.querySelector('output').textContent=label+' · '+(name==='compact'?80:120)+' × 32'
+}
+document.querySelector('#back').onclick=()=>show(current-1)
+document.querySelector('#next').onclick=()=>show(current+1)
+document.addEventListener('keydown',e=>{
+  if(e.key==='ArrowRight')show(current+1)
+  if(e.key==='ArrowLeft')show(current-1)
+})
+show(0)
+</script>
+</html>
