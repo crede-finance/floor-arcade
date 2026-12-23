@@ -1,30 +1,31 @@
 # Last Bid
 
-Two loans default at once. You can buy both lots, but another auction is
-coming. How much cash will you still have when it opens?
-
-Run `./last-bid` or `.\last-bid.exe` in a terminal at least 64 columns wide
-and 24 rows tall. At 120 columns the desk and the market sit side by side.
-In a source checkout, use `make last-bid` or `cargo run --locked --bin last-bid`.
+You are the **dealer**. Buy stock when a borrower misses repayment and
+sell it for more. Run `make play`, choose **Dealer**, then **Warm-up**.
+All trades are simulated and offline. No real money changes hands.
 
 ## Five more?
 
-Press **P** to practice. Imagine you paid 97% of a HyperCore spot bid for 20
-wNVDAx. Use **← →** to compare selling through HYPE with sending five tokens
-directly to USDC and the other 15 through HYPE. **Enter** locks the route.
+You already bought 20 stock tokens. Decide how to sell them on Elysium.
+Compare using the HYPE pool with splitting the sale between two pools.
+Then decide whether to buy five more **before** selling the first 20.
+Compare the extra sale proceeds with the extra purchase price. Each
+additional token can fetch less in a pool.
 
-Before you can sell, someone offers you five more. The screen shows what
-five would fetch on their own. But you already have tokens headed through
-those pools. How much does adding five actually increase the sale proceeds?
-Choose **Pass** or **Buy** and press **Enter** to see the trade ticket.
+This unscored warm-up uses recorded quotes, separate from a Floor loan.
+**R** retries. **Enter** on the ticket takes you to the first dealer round.
 
 <details>
 <summary>Check the practice numbers</summary>
 
-The exercise uses Uniswap v4 quotes from Elysium block 25,509,207 on
-15 December 2026 at 22:52 UTC. A nearby HyperCore NVDAX/USDC snapshot
-showed 31.29 tokens bid at \$119.85. The purchase at 97% of that bid is
-hypothetical. The spot bid is a benchmark for this exercise.
+The [practice table](../crates/engine/src/last_bid/practice.rs) uses recorded
+Uniswap v4 pool quotes from Elysium block 25,509,207, mined on
+15 December 2026 at 22:52:00 UTC. Replaying the five calls at that block
+reproduced every amount below to six decimal places.
+
+Only the reported HyperCore NVDAX/USDC spot bid of \$119.85 for 31.29 tokens
+remains unverified. The original order book snapshot is unavailable.
+The game assumes a hypothetical purchase at 97% of that bid.
 
 | Exact input | Quoted USDC out |
 | --- | ---: |
@@ -34,113 +35,193 @@ hypothetical. The spot bid is a benchmark for this exercise.
 | 20 via HYPE | 2,311.340309 |
 | 25 via HYPE | 2,423.620740 |
 
+To check the quotes independently, run these optional read-only calls
+with Foundry's `cast` and an Elysium mainnet RPC that serves the historical
+block. Each call prints the USDC amount in millionths first, then a gas
+estimate. For example, `587601944` means 587.601944 USDC. The game itself
+uses the recorded values and works offline.
+
+```sh
+quoter=0x379F556c5a748BD7Cc9baF0F7A344094Ac1814f5
+stock=0x11265018bf2d5a99fb71efae73ad670203c1df44
+usdc=0xb47c4c8f73f009cc0c0d3f92b388d13e293f0b65
+zero=0x0000000000000000000000000000000000000000
+hook=0xd4410c4cb192892320fa370367af7a98510e3de3
+direct="($usdc,8388608,50,$hook,0x)"
+via="($zero,3000,60,$zero,0x),($usdc,3000,60,$zero,0x)"
+practice_quote() {
+  cast call --rpc-url https://rpc.elysium.kinetiq.xyz --block 25509207 \
+    "$quoter" 'quoteExactInput((address,(address,uint24,int24,address,bytes)[],uint128))(uint256,uint256)' \
+    "($stock,[$1],${2}000000000000000000)"
+}
+practice_quote "$direct" 5
+for size in 5 15 20 25; do
+  practice_quote "$via" "$size"
+done
+```
+
 Every quote starts from the same pool state. The direct and HYPE routes use
 different pools. Two sales through HYPE share depth, so the game quotes
 their combined size once.
 
 The 20 tokens cost \$2,325.09. Selling all 20 through HYPE loses \$13.75.
 The split earns \$14.88. Five more would earn \$9.80 alone, yet adding them
-to the split changes the total to a \$7.42 loss. Pool fees and price impact
-are included. Gas, financing costs and execution risk are excluded. These
-are gross results from recorded quotes. No trades were executed.
+to the split changes the total to a \$7.42 loss. On the all-HYPE route,
+the quote shows a sharp drop in available liquidity after 20. The last five add
+only \$112.28 to proceeds against \$581.27 in extra cost. The total loss is
+\$482.74, calculated before rounding. Pool fees and price impact
+are included. Gas, borrowing costs and execution risk are excluded. These
+are results before network fees from the practice table. No trades were executed.
 
 </details>
 
-Practice is unscored. **R** retries it. **Enter** on the ticket opens shift 1.
+## Three rounds
 
-## Work a shift
+Run `make play ARGS="last-bid-1"` to start the first round directly.
+Each round uses a separate simulated Elysium market. After the last bid,
+the price falls in one ending and rises in the other. Your score is the
+lower profit. Meet the goal in both endings.
 
-Press **1**, **2** or **3** at the menu. Each shift starts with \$1,200 and
-uses fictional prices, rivals and fills. There is no timer. Replay a shift
-and the same decisions produce the same results.
+1. **Bid on two lots.** Each lot holds five tokens. Use **↑ ↓** for A or B.
+   **1** passes. **2** bids 95% of the reference price. **3** bids 97%.
+   Press **Enter** to submit both. The higher price buys first and your
+   rival wins ties. Each bid costs \$1 at close, even if it loses.
+2. **Sell what you win.** Sell here for cash now or bridge five tokens
+   and sell them in an hour. If you have ten and bridge five, the rest
+   sell here immediately. From round two, you can also lock today's price.
+   You bet on a fall to cancel out a price change. A deposit comes back
+   on delivery. Round three tests when to take the ordinary bridge.
+3. **Buy a third lot if you have cash left.** Lot C arrives in 30 minutes.
+   Its sale pays immediately. Money still crossing the bridge cannot help.
+   Check the purchase price against the cash available before choosing.
 
-### 1. Commit cash
+In the fixed rounds, five tokens at 97% of \$120 cost \$582. The game sets
+aside 5 × \$125 × 97% = \$606.25 for a possible price increase. Unused
+cash returns when the auctions finish. Lower a bid or pass to free cash.
+**×** explains a blocked choice. Arrows skip it. With only Pass available,
+press **Enter**.
 
-**↑ ↓** or **Tab** selects A or B. **1** passes, **2** promises 95% of the
-settlement price and **3** promises 97%. Press **Enter** to lock both.
-You see rival ranges before locking. The exact bids and settlement follow.
+**H** first points out a number, then explains the tradeoff, then suggests
+a move. These rounds score in dollars. Hints do not alter your profit.
+At the result, press **V** for your bill. It lists what you bought, how
+the sales add up, the fees and the calculation for the lower profit.
+From your bill, **L** switches to the lender's view of the same sale.
+Press **Esc** to return to your bill.
+The lending vault receives the amount lent first, then interest.
+The borrower receives anything left. **C** prints a card with the command
+to replay this market. **R** retries.
 
-Each promise covers all five tokens. The desk reserves enough for a
-settlement as high as \$125 per token. That ties up \$593.75 at 95% or
-\$606.25 at 97%. You cannot promise the same dollar twice.
+## Numbered markets
 
-The higher bidder buys the whole lot at their own percentage. A tie goes
-to the rival. Unused reserves return immediately. Each promise costs \$1
-at the end of the shift, even if you lose the auction. These advance
-commitments are a game rule. Lot C uses Floor's Dutch auction curve.
+Press **N** in the dealer list or after a round to advance the market.
+**0** in the list restores the fixed rounds. You can also run
+`make play ARGS="last-bid-2 --code 42"`. Each number from 1 through 9999
+has its own bids, prices and records. Numbered markets and duels always
+offer all three sale routes when you can afford them.
 
-### 2. Sell or bridge
+The forecast uses a \$120 reference. The final price runs from \$120 to
+\$123. A dollar more raises sale quotes by \$5 per lot. Your bid costs
+95% or 97% of that increase. Lot C has its own price. Check the rival
+ranges and the difference between selling five and ten together.
 
-When A and B default, both puts have settled. The desk pays only for
-lots it wins. Choose an exit and press **Enter**.
-
-| Key | Exit | Cash available for C |
-| --- | --- | --- |
-| **1** | Sell all inventory locally | Add the full local quote. Ten tokens can move the price more than five. |
-| **2** | Bridge five for 24 hours | Add only the local proceeds from any excess inventory. |
-| **3** | Bridge five and short five | Also set aside \$100 of margin until delivery. |
-
-The short opens after purchase at the settlement price. Its result is five
-times the opening price minus five times the covering price, less \$5 in
-costs. The delivery columns already include this result on the hedged row.
-The game assumes the short stays open and margin returns at delivery.
-The buyer's short is separate from the borrower's put.
-
-### 3. Bid on C
-
-An older loan reaches its auction while your bridge is still pending.
-Its put has yet to settle 25 hours after expiry, so the auction uses the
-\$120 strike as its reference. The ask starts at 105% of reference.
-After 72 minutes the price is 94%, or \$564 for the whole lot.
-
-Compare the fresh local exit with the ask. **1** passes. **2** buys and
-resells immediately. Press **Enter** to close the shift. You must cover
-the entire ask with available cash before resale.
-
-### Read the receipts
-
-The desk adds local and delivered proceeds, the short result and any C
-resale spread, then subtracts purchases of A and B and reservation fees.
-It runs that calculation twice, for a selloff and a rally. **The lower
-profit is your score.** Meet the target in both endings to earn a star.
-
-Press **V** to follow the loans separately. For A and B, sale proceeds and
-put payments go to the vault up to the amount due. The borrower gets any
-surplus. If you bought C, its \$564 sale leaves \$6 due. The late \$30 put
-covers that gap and returns \$24 to the borrower. If you passed, C stays
-listed. The put is held, principal remains outstanding and no loss has
-been realized. None of the put goes to the auction buyer.
+These advance bids are game rules. In
+[Floor](https://github.com/crede-finance/floor/blob/main/contracts/src/FloorMarket.sol),
+a dealer pays the current auction price for the whole lot, as in lot C.
 
 ## Two players, one keyboard
 
-Highlight a shift and press **D**. From practice on the menu, **D** picks
-shift 1. Play privately, then pass the keyboard when the handoff appears.
+Highlight a round in the dealer list and press **D**. **Two players** opens round one. Play privately, then pass the keyboard when the handoff appears.
 Player two presses **Enter** and gets identical cash, rivals, quotes and
 endings. Both receipts appear after the second turn. The higher score wins.
 Equal scores tie. **Tab** switches players on either receipt. **R** starts
-a rematch. Duels leave solo records alone.
+a rematch on the same market. Duels leave solo records alone.
 
-## Keys and options
+Press **Y** to confirm passing on both lots or abandoning an unfinished
+duel. **Esc** cancels either prompt. Locked bids stand until the turn ends.
 
-| Key | Action |
+## HyperCore
+
+Run `make play ARGS="hypercore"`. As the **dealer**, choose a purchase price
+and a resale route for each lot. Earn \$28 across four auctions without
+changing your campaign records. The auctions start at
+0, 30, 60 and 80 minutes. Time advances only when you lock a decision.
+
+Start with **1** for \$1,500 cash or **2** to deposit \$640 for five leased
+tokens on HyperCore. **F** switches instant delivery between a \$3 fee,
+free and unavailable. Press **Enter** to start the auctions. On this screen
+and at each auction, **H** points to a number, explains a tradeoff and
+then suggests a move for your current cash and stock.
+
+Pick **1** to pass, **2** to buy at 95% or **3** to buy at 97% of the reference price. Use **← →** to cycle
+prices and **↑ ↓** to choose how to sell. Press **Enter** to buy or pass.
+You can plan the exit first. With Pass selected, the preview uses the
+highest price you can afford.
+
+The game marks unavailable prices and exits with **×** and shows why on
+the same row. Each blocked price shows your cash shortfall. The **Sell my five** row
+shows whether you skipped the lease or when your tokens will refill.
+Arrows skip disabled choices, and pressing a disabled price’s number leaves
+your selection alone.
+
+You need the full price in cash, even with a fast bridge. If neither price is
+affordable, each exit shows the minimum cash needed to buy. Press
+**Enter** once to pass and advance the clock.
+
+Your rival also sells on HyperCore. It accepts the first whole percentage that meets its minimum profit
+at the current HyperCore quote for five. Ties go to the rival. Passing or
+losing the auction costs nothing in HyperCore mode.
+
+| Exit | Cash and inventory |
 | --- | --- |
-| **?** | Open the field guide. Use **↑ ↓** to scroll and **Enter** to return. |
-| **H** | Reveal up to three hints for the current decision. |
-| **R** | Restart a solo shift or practice, or replay a finished duel. |
-| **M** or **Esc** | Return to the menu, abandoning the current run. In a panel, close it first. |
-| **C** | Print a completed shift card to terminal scrollback. |
-| **T** | Cycle Amber, ANSI BBS, CGA Neon, Teletype and Phosphor. |
-| **S** / **J** | Toggle audio / toggle menu music from the title. |
-| **Q** | Ask to quit. Confirm with **Y** or **Enter**. |
+| Sell these on Elysium | Sell five immediately at the displayed local quote. |
+| Move these to HyperCore, then sell | Sell at the price available 60 minutes later. |
+| Use a fast bridge to HyperCore | Receive the current HyperCore proceeds less the selected fee. |
+| Sell my five on HyperCore | Sell five leased tokens now. The purchase replaces them in 60 minutes. |
 
-```sh
-./last-bid --practice
-./last-bid --duel --shift 2
-./last-bid --shift 3 --theme phosphor --no-music
-./last-bid --ascii --mono --mute --save ./last-bid.json
-```
+A refill due at an auction arrives before you choose a price. Selling from stock at minute
+zero leaves no stock for minute 30. At minute 60 the five replacement
+tokens become available. A native transfer started at minute 30 pays at
+minute 90, after the last auction.
+Compare cash after a win with the next purchase price.
+The next quote assumes a bid of 97% of the reference price with no instant fee.
 
-With Cargo, put options after `cargo run --locked --bin last-bid --`.
-The game remembers solo bests and preferences in its own local
-`progress.json`. Use a separate `--save` path for a fresh desk. An unreadable
-profile leaves the session playable without overwriting the file.
+At close all transfers finish and the deposit returns. **If sold later** shows what
+each purchase alone would have earned after a one-hour transfer. Changing a sale
+could also change which later bids you can afford. The separate 95% comparison
+starts with cash only, takes native delivery and skips unfunded bids.
+If you miss the goal, check which lot lost money or which opportunity you missed.
+Press **R** to try another setup.
+
+### What comes from the study?
+
+The 16 December 2026 bridge study modeled 84 opportunities. An active
+competitor took 83 before a dealer waiting for 95% could participate. The one
+remaining purchase lost money. This is a simulation with indicative books,
+not a sample of executed auctions or an estimate of future losses.
+
+The [engine](../crates/engine/src/last_bid/hypercore.rs) uses four rounded
+five-token results from the study. Dates are UTC decision dates. The
+original active payments become fictional 97% bids. The residual keeps 95%.
+
+| 2026 case | Payment | Immediate profit | One-hour profit |
+| --- | ---: | ---: | ---: |
+| Dec 4 | \$714.91 | +\$3.90 | −\$0.99 |
+| Dec 3 | \$750.12 | +\$3.97 | +\$5.91 |
+| Nov 12 | \$831.93 | −\$34.37 | −\$37.46 |
+| Dec 1 | \$756.20 | +\$3.28 | +\$4.69 |
+
+For HyperCore exits, reducing the payment by a dollar raises modeled profit
+by \$1.005 because the study includes a 0.5% cost on the payment. Instant
+fees are extra. Local exits use a fixed net quote, so a dollar saved
+on the bid adds one dollar to profit.
+The order, spacing, rival thresholds, local depth, lease and target are
+fictional. The game assumes immediate cash return after sale, reliable
+credit at the stated times and no additional borrowing cost. It makes no
+live precompile calls and establishes no bridge eligibility, fees or latency.
+
+## Controls and saves
+
+Use **?** for help, **Esc** to go back one level and **M** for the menu.
+The original Last Bid records stay in their own file. Use `--save-dir DIR`
+for disposable saves. See [Floor Arcade](../README.md) for sound, display
+and installation options.
