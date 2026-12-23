@@ -1,101 +1,74 @@
 # Floor Arcade
 
-Two offline terminal games about [Floor](https://github.com/crede-finance/floor).
+One loan, seen from each side. Choose a role or press **Enter** for First Steps.
+All prices, auctions and payments are simulated. The games work offline without a wallet.
 
-| Game | Play from source | Your job |
-| --- | --- | --- |
-| [Wick Shift](docs/wick-shift.md) | `cargo run --locked` | Rearrange a week of prices and play both sides of a loan. |
-| [Last Bid](docs/last-bid.md) | `cargo run --locked --bin last-bid` | Bid against other buyers and keep enough cash for the next auction. |
+```sh
+make play
+```
 
-## Press start
+![Floor Arcade menu, practice, dealer and daily screens](assets/hero.gif)
 
-[Releases](https://github.com/crede-finance/floor-arcade/releases) are where the
-macOS, Linux and Windows builds go. Extract the archive for your game and
-run `./wick-shift` or `./last-bid`. On Windows run `.\wick-shift.exe` or
-`.\last-bid.exe`. The source commands above use stable Rust.
+## Borrower · Wick Shift
 
-Linux builds need `pkg-config` and the ALSA development headers, available as
-`libasound2-dev` on Ubuntu. Both games start at 64 × 24 and have wide
-layouts at 120 columns. They share five themes and keep separate saves.
-All trades are simulated. Only Last Bid practice uses recorded quotes.
-Neither game needs a wallet, account or network connection to play.
+Get cash against your stock and keep the tokens. In **First Steps**, pick two days
+to swap, then press **Enter**. Keep the ordinary loan above the sale line.
+Later you choose how much protection to buy, compare two possible endings
+and decide whether to repay. **Today** opens a different borrower puzzle each UTC day.
 
-## Last Bid
+## Dealer · Last Bid
 
-**You found an exit for 20 tokens. Would you buy five more?**
+Buy the stock after a missed repayment and sell it for more. Start with **Warm-up**.
+Compare selling 20 tokens in one pool with splitting the sale. Then bid on two
+lots, sell what you win and decide whether you can afford a third.
+Try four auctions on **HyperCore** or challenge a second player on one keyboard.
 
-Try **P** for a routing puzzle built from recorded wNVDAx quotes. Then take
-a seat at the auction desk. Two loans default together. Commit 95% or 97% of
-settlement, or pass. Sell locally, bridge inventory, or hedge the crossing.
-A third lot arrives before the bridge clears.
+## Lender · Wick Shift
 
-Play three shifts solo or press **D** on a shift to challenge someone at the
-same keyboard. Both players get the same market. The higher score wins, and
-your weaker ending sets your score.
+Get back what you lent. In **Paid in Full**, pick the sale price that repays
+you exactly. In **Perfect Storm**, work out what a particular loss would take.
+In **Credit Committee**, choose a loan that can repay you even if the put is late.
 
-## Wick Shift
+## Extra · Trader
 
-**Can you steal a rebound without changing where the price ends up?**
+Bet against an ordinary loan outside Floor. In **Steal the Bounce**,
+arrange a dip that sells the stock before it recovers.
 
-In **Wick Shift**, you get seven days of price moves and a loan against 50 tokens.
-Rearrange the week so a dip forces a margin sale just before the price recovers.
-Then switch sides and try to keep the tokens.
+![Steal the Bounce in Phosphor](assets/steal-the-bounce.png)
 
-![Wick Shift in five terminal themes. Change a wick in the Field Guide, inspect a loan, time a Dutch auction bid and watch both loans play out side by side.](assets/hero.gif)
+## Start a specific game
 
-The same dip can’t end a [Floor](https://github.com/crede-finance/floor) loan.
-You paid for time. What was it worth? Choose a put before seeing the week,
-compare the two bills, then take the lender’s seat when a borrower walks away.
+```sh
+make play ARGS="--list"
+make play ARGS="two-futures"
+make play ARGS="daily --date 2026-12-15"
+make play ARGS="hypercore"
+make play ARGS="last-bid-2 --duel --code 42"
+```
 
-### Wick Shift controls
+**M** returns to the role menu. **Esc** goes back. **?** explains the current game.
+**H** reveals the next hint where offered. **T** changes the palette, **S** toggles
+all sound and **J** cycles music through all, menu and off. **Q** asks before quitting.
+Your two progress files stay separate. Use `--save-dir DIR` to try a fresh pair.
 
-- **Enter** starts practice or continues your campaign. **?** explains the rules. **H** gives a hint.
-- **← →** inspect a day for free. Press two day numbers to swap their moves and wicks.
-- **B** opens the 12 puzzles. **Tab** filters by role. **D** plays today's UTC challenge.
-- **T** cycles Amber, ANSI BBS, CGA Neon, Teletype and Phosphor. The game remembers your choice.
-- **J** toggles the original menu music. **S** mutes all audio, including the chimes.
-- **C** prints a shareable card and keeps your session open.
+## Install and run
 
-Follow the price down to **▼** and back to the **◆** close. An **X** on the
-dashed sale line marks the moment margin sells, even on a day that ends higher.
+Use stable Rust 1.100 or newer. On Debian and Ubuntu install `pkg-config`
+and `libasound2-dev`. Run `make build` for `bin/floor-arcade` or
+`cargo run --locked --release` to play without Make. Add `DEBUG=1` to
+`make play` for a debug build.
 
-At **120 columns or wider**, watch the practice wick cross the sale line
-on the title screen. Press **B** and use **↑ ↓** to preview each puzzle’s
-goal, moves and scoring before you play.
+[Release archives](https://github.com/crede-finance/floor-arcade/releases)
+contain one program per platform. Extract the archive and run `./floor-arcade`
+or `.\floor-arcade.exe` on Windows. Use `floor-arcade --list` for all names.
 
-On a wide price board, press **Space** to pick a card. Use **← →** to see how
-its low would change on another day. The week on the left stays put until
-you press **Space** again to stage the swap. **U** undoes it.
+Minimum size is 64 × 24. Wide layouts start at 120 columns.
+Use `--mono --ascii` for plain text, `--still` to skip motion,
+`--mute` for silence or `--no-music` to keep only sound effects.
 
-Try **?** on that board. Use **↑ ↓** in the Field Guide to make the wick
-deeper or shallower without changing the close. Watch the **X** appear and
-disappear. Press **V** for the Loan Desk and use **↑ ↓** to inspect your
-own week, day by day. Neither costs a hint. **Enter** returns to your draft.
+[Wick Shift guide](docs/wick-shift.md) · [Last Bid guide and recorded quotes](docs/last-bid.md) · [Screens](docs/previews/README.md) · [Contributing](CONTRIBUTING.md) · [Floor lightpaper](https://github.com/crede-finance/floor/blob/main/LIGHTPAPER.md)
 
-On wide terminals both loans replay side by side. Margin candles fade after
-a sale while Floor follows the tokens through expiry. Open **V** again to
-compare financing costs and see how much of the rebound you missed.
-At **80 × 32** the charts stack.
-
-| Role | Your challenge |
-| --- | --- |
-| Play the villain | Force a sale on a wick or wipe out the surplus in a Dutch auction. |
-| Save margin | Keep every low above the sale line, sometimes with two swaps. |
-| Inside Floor | Balance cash and coverage, price the full position, or decide whether to repay, rebuy or fund. |
-
-A solve earns a star. The second rewards the lowest eligible financing cost,
-then the fewest swaps, or the best decision on a desk puzzle. Earn the third
-by doing it on your first attempt without a hint. Best scores stay on your machine.
-
-[Wick Shift guide](docs/wick-shift.md) · [Last Bid guide](docs/last-bid.md) · [Floor lightpaper](https://github.com/crede-finance/floor/blob/main/LIGHTPAPER.md) · [Contributing](CONTRIBUTING.md)
-
-## More experiments
-
-The [browser prototype](docs/reference/README.md) explores four other games.
-HOLD puts two loans on the same candles. DESK prices protection, GAVEL runs a
-Dutch auction and BOOK puts your lending decisions to the test.
-Open `docs/reference/floor-arcade-mock.html` locally to try them.
-
-![HOLD, DESK, GAVEL and BOOK in the separate browser prototype](assets/floors.png)
+The [separate browser prototype](docs/reference/README.md) explores four more
+loan scenarios. Open `docs/reference/floor-arcade-mock.html` locally to try them.
 
 [Apache License 2.0](LICENSE)
